@@ -1,0 +1,116 @@
+{
+  "schema": "rea-evidence/v1",
+  "target": {
+    "repository": "https://github.com/david-rzepa/zzzops",
+    "tag": "v3.1.0",
+    "commit": "9972a52",
+    "license": "Apache-2.0",
+    "language": "Python 3.10+"
+  },
+  "clean_room_crate": {
+    "name": "zzzzops",
+    "language": "Rust (edition 2021)",
+    "ref_namespace_default": "zzzops",
+    "policy_dir": ".zzzops"
+  },
+  "deepwiki_indexed": false,
+  "capabilities": [
+    "blocked_findings",
+    "conditional_review_routes",
+    "finding_follows",
+    "insertable_release_targets",
+    "lens_findings",
+    "lenses",
+    "merge_sync",
+    "preserved_test_provenance",
+    "release_lines",
+    "round_budget",
+    "test_cost"
+  ],
+  "artifacts": [
+    {
+      "path": "plugins/zzzops/zzzops/templates/default/POLICY.json",
+      "git_blob_sha": "903ee5a9c57eede126581d6d19d2c7124e70b7d2",
+      "size": 5626,
+      "sha256": "68911bd7fd359be37ee7f7102fa1cf90df946bb9fff544f47141d83fe84b43ba"
+    },
+    {
+      "path": "plugins/zzzops/zzzops/templates/default/workflow.json",
+      "git_blob_sha": "c92baed5295577fb57e0578387f1d4a6aca7c85c",
+      "size": 20361,
+      "sha256": "898ec411f022f812a830d55ef93bce6e12665e1375336f51c2db33012ebf0269"
+    },
+    {
+      "path": "plugins/zzzops/zzzops/engine/canon.py",
+      "git_blob_sha": "b820c85fa5b2a590afcaef791ec31ca2f96622c4",
+      "size": 1957,
+      "sha256": "78183ae9feb5c323d319a1d60f9d90f44e68989e36e72fcda3d3cabcabd6b751"
+    },
+    {
+      "path": "plugins/zzzops/zzzops/engine/errors.py",
+      "git_blob_sha": "14a57b670ed8e9fcbf21be8b5f340d44ba0fa77a",
+      "size": 1814,
+      "sha256": "f1c59c7ee428d46894076c49a9aa8ac0b9e3e764829a348f8e0fbc5ff3c94933"
+    },
+    {
+      "path": "plugins/zzzops/zzzops/engine/fingerprint.py",
+      "git_blob_sha": "cb55f8692b102edfae2a71873f5af78564c84250",
+      "size": 4719,
+      "sha256": "72ead4a0ae60aeb99e6a0dc0f6381bac2a9dbcc24a11739b36847ffbc3295342"
+    },
+    {
+      "path": "plugins/zzzops/zzzops/engine/leases.py",
+      "git_blob_sha": "90cb6d62ea928a48e324e6040a3df204f6af0f7f",
+      "size": 2930,
+      "sha256": "b242c39b0f7f308fb9dd21c78e35bcae807b6f49a758509cb3ab3f0f649ecd0b"
+    },
+    {
+      "path": "plugins/zzzops/zzzops/engine/release_id.py",
+      "git_blob_sha": "96ab2a1f3831518da8afde098ae99000eae80dcf",
+      "size": 1534,
+      "sha256": "ad785842085ec1f5988721ef49a21d3344558d11d367c7ac8440c9cc93fb9e3b"
+    },
+    {
+      "path": "plugins/zzzops/zzzops/engine/records.py",
+      "git_blob_sha": "33dc5d5f7727df2fafad275b8b30fba5495d2585",
+      "size": 15233,
+      "sha256": "54748a8a40cb6c717062e54a759b2dc28b43329f4ec46e6192163dc999f5d8da"
+    },
+    {
+      "path": "plugins/zzzops/zzzops/engine/frontier.py",
+      "git_blob_sha": "b989a9c6e826afff6fbea0d256a68444e815d2b3",
+      "size": 38567,
+      "sha256": "ee90068b3e5fa3ef9f85f9414ba1d02eba11f43f8b3c4368e0e8b793e07d359c"
+    },
+    {
+      "path": "plugins/zzzops/zzzops/engine/schemas.py",
+      "git_blob_sha": "42ccb4e23cc72998a3ddab397d13848f9e8ae367",
+      "size": 76281,
+      "sha256": "c961e8be2a36b454f637636e609cfb2b041b547079e404501406aa3d1beb109f"
+    },
+    {
+      "path": "plugins/zzzops/zzzops/engine/store.py",
+      "git_blob_sha": "53a30c054a6d7335f922100b0935ccbcab8f6f40",
+      "size": 33309,
+      "sha256": "11be47ebbc8f4a4506ac893b11180e3207206d3dc9ffc4e7dc26fc60d2946309"
+    },
+    {
+      "path": "plugins/zzzops/zzzops/engine/card.py",
+      "git_blob_sha": "a439cdea55959348dcb6b9746facdb3cf2b048f6",
+      "size": 28969,
+      "sha256": "813a667d1a9b93bf4d66b38c138a92fa3900fc009cbe26efc2e13a18916deac0"
+    },
+    {
+      "path": "plugins/zzzops/zzzops/engine/cli.py",
+      "git_blob_sha": "1a57d8cf18e5b3e2361d7df318e49d38e08d071c",
+      "size": 29544,
+      "sha256": "ff83ea82b312a2c396775ef60811f821a906eb8ba9c3f184bf8989d30fb695e1"
+    },
+    {
+      "path": "plugins/zzzops/zzzops/engine/ops/__init__.py",
+      "git_blob_sha": "c1d802e78ea0ecdcc2853a101d1cd4ca6b11ceb2",
+      "size": 3557,
+      "sha256": "4f1e9a0ead741753e470dcff9598eec0065d9868e1441694a8da9cf30321741e"
+    }
+  ]
+}

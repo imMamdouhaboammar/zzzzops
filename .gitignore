@@ -1,0 +1,4 @@
+/target/
+.zzzops/worktrees/
+*.swp
+.DS_Store

@@ -1,0 +1,7 @@
+id,feature,original,priority,size,status,notes
+F1,Single static Rust binary (<10ms cold start; no Python 3.10+/.pyc race),no,P0,L,implemented,Eliminates #787 bytecode race and PowerShell launcher friction
+F2,256 KiB goal document ceiling (262144 bytes) + float/unsafe-int rejection,yes,P0,S,implemented,Matches PR #788 ceiling from day one
+F3,Atomic CAS Git ref mutations + atomic temp-file-and-rename local I/O,yes,P0,M,implemented,Addresses Windows file-lock/lease contention (#710 #693)
+F4,Built-in first-class bootstrap verb with embedded templates,no,P0,M,implemented,Replaces manual LLM file creation with atomic validated bootstrap
+F5,Preserved test-scope & base-review-subtree preservation in worktree/integrate,yes,P0,M,implemented,Incorporates fixes from PR #789 and PR #790
+F6,Built-in stdio JSON-RPC 2.0 MCP server (zzzzops mcp),no,P1,M,implemented,Direct native agent tool calls without shell quoting

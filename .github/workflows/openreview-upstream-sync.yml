@@ -1,0 +1,41 @@
+name: OpenReview Upstream Detector
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  detect-upstream:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check upstream imMamdouhaboammar/openreview HEAD
+        id: check
+        run: |
+          UPSTREAM_SHA=$(git ls-remote https://github.com/imMamdouhaboammar/openreview.git HEAD | awk '{print $1}')
+          echo "upstream_sha=${UPSTREAM_SHA}" >> "$GITHUB_OUTPUT"
+          CURRENT_SHA=""
+          if [ -f ".openreview-upstream.sha" ]; then
+            CURRENT_SHA=$(tr -d '[:space:]' < .openreview-upstream.sha)
+          fi
+          echo "current_sha=${CURRENT_SHA}" >> "$GITHUB_OUTPUT"
+          if [ "${UPSTREAM_SHA}" != "${CURRENT_SHA}" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Record new upstream SHA
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          printf '%s\n' "${{ steps.check.outputs.upstream_sha }}" > .openreview-upstream.sha
+          git config user.name "zzzzops-bot"
+          git config user.email "zzzzops-bot@users.noreply.github.com"
+          git add .openreview-upstream.sha
+          git commit -m "chore(openreview): track upstream ${{ steps.check.outputs.upstream_sha }}"
+          git push

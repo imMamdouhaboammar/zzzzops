@@ -1,0 +1,35 @@
+[package]
+name = "zzzzops"
+version = "0.2.0"
+edition = "2021"
+description = "Git-native autonomous Rust Software Factory with QualityLayer scanning, isolated worktrees, CAS worker leases, BM25 project memory, and a 15-tool stdio MCP server."
+license = "Apache-2.0"
+repository = "https://github.com/imMamdouhaboammar/zzzzops"
+homepage = "https://github.com/imMamdouhaboammar/zzzzops"
+readme = "README.md"
+keywords = ["git", "mcp", "agents", "workflow", "cli"]
+categories = ["command-line-utilities", "development-tools"]
+
+[dependencies]
+chrono = { version = "0.4.45", features = ["serde"] }
+clap = { version = "4.6.10", features = ["derive"] }
+hex = "0.4.3"
+rand = "0.10.4"
+regex = "1.13.2"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+assert_cmd = "2.2.2"
+predicates = "3.1.4"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

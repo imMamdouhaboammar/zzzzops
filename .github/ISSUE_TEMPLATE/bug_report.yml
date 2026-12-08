@@ -1,0 +1,28 @@
+name: Bug Report
+description: Report a bug or unexpected refusal in zzzzops
+title: "[bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: Clear description of the bug or unexpected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: Commands, goal spec, or policy configuration to reproduce.
+      render: sh
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Output of `zzzzops version`, `zzzzops doctor`, OS, and `git --version`.
+      render: sh
+    validations:
+      required: true

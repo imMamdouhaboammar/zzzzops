@@ -1,0 +1,19 @@
+name: Feature Request
+description: Propose a new capability, adapter, or workflow enhancement
+title: "[feat]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What workflow or operational problem does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: Proposed CLI/MCP surface, policy settings, or architecture.
+    validations:
+      required: true
