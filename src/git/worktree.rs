@@ -53,7 +53,9 @@ pub fn ensure_worktree(git: &Git, goal_id: u64, base_commit: &str) -> Result<Pat
 
 #[cfg(unix)]
 fn ensure_sandbox_worktree_permissions(root: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    // SAFETY: geteuid has no preconditions and always returns the current effective UID.
+    let euid = unsafe { libc::geteuid() };
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
         let meta = std::fs::symlink_metadata(&dir).map_err(|e| {
@@ -68,7 +70,7 @@ fn ensure_sandbox_worktree_permissions(root: &Path) -> Result<()> {
         if meta.is_dir() {
             let mode = meta.permissions().mode();
             let desired = mode | 0o777;
-            if desired != mode {
+            if meta.uid() == euid && desired != mode {
                 std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(desired)).map_err(
                     |e| {
                         Refused::new(
@@ -110,7 +112,7 @@ fn ensure_sandbox_worktree_permissions(root: &Path) -> Result<()> {
                     let emode = emeta.permissions().mode();
                     let exec = if (emode & 0o111) != 0 { 0o111 } else { 0 };
                     let desired = emode | 0o666 | exec;
-                    if desired != emode {
+                    if emeta.uid() == euid && desired != emode {
                         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(desired))
                             .map_err(|e| {
                             Refused::new(
