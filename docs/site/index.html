@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>zzzzops — Autonomous Git-Native Software Factory for GitHub</title>
+  <meta name="description" content="Install zzzzops on any GitHub repository. Turn Issues and PRs into reviewed, tested, CI-green Pull Requests with any AI provider — never auto-merges.">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='112' fill='%230B0F19'/%3E%3Cpath d='M124 148 H388 L124 364 H388' fill='none' stroke='%23FF7A18' stroke-width='52' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <style>
+    :root {
+      --bg: #070a12;
+      --surface: #0d1322;
+      --surface-2: #121a2e;
+      --border: #1e293b;
+      --text: #f8fafc;
+      --muted: #cbd5e1;
+      --dim: #94a3b8;
+      --accent: #ff7a18;
+      --accent-2: #e11d48;
+      --green: #4ade80;
+      --blue: #60a5fa;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Helvetica, Arial, sans-serif;
+      background:
+        radial-gradient(circle at 14% 0%, rgba(255, 106, 0, 0.16), transparent 42%),
+        radial-gradient(circle at 88% 12%, rgba(225, 29, 72, 0.10), transparent 36%),
+        var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 36px 20px 84px;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      padding-bottom: 28px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      text-decoration: none;
+      color: var(--text);
+    }
+    .brand-name {
+      font-size: 24px;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+    }
+    .nav-actions {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .btn {
+      display: inline-block;
+      padding: 10px 18px;
+      border-radius: 10px;
+      font-weight: 600;
+      font-size: 14px;
+      text-decoration: none;
+      transition: transform 0.15s ease, opacity 0.15s ease;
+    }
+    .btn:hover { opacity: 0.92; transform: translateY(-1px); }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      color: #ffffff;
+    }
+    .btn-ghost {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+    .hero {
+      padding: 52px 0 32px;
+    }
+    .hero h1 {
+      margin: 0 0 16px;
+      font-size: clamp(32px, 5vw, 48px);
+      line-height: 1.12;
+      letter-spacing: -0.03em;
+    }
+    .hero p {
+      margin: 0 0 26px;
+      font-size: 18px;
+      color: var(--muted);
+      max-width: 720px;
+    }
+    .cta-row {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 26px;
+    }
+    .pills {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .pill {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 16px;
+      margin: 30px 0;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px;
+    }
+    .card h3 {
+      margin: 0 0 10px;
+      font-size: 17px;
+      letter-spacing: -0.01em;
+    }
+    .card p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 14.5px;
+    }
+    section {
+      margin-top: 40px;
+    }
+    h2 {
+      font-size: 24px;
+      letter-spacing: -0.02em;
+      margin: 0 0 14px;
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.88em;
+      background: var(--surface-2);
+      color: #fdba74;
+      padding: 2px 6px;
+      border-radius: 5px;
+    }
+    pre {
+      background: #0a0f1d;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+      overflow-x: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 13px;
+      line-height: 1.5;
+      color: #e2e8f0;
+    }
+    pre code { background: none; color: inherit; padding: 0; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    th, td {
+      text-align: left;
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    th {
+      background: var(--surface-2);
+      color: var(--text);
+      font-weight: 600;
+    }
+    td { color: var(--muted); }
+    a { color: var(--blue); }
+    footer {
+      margin-top: 64px;
+      padding-top: 24px;
+      border-top: 1px solid var(--border);
+      color: var(--dim);
+      font-size: 13px;
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <a class="brand" href="./">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="38" height="38" aria-hidden="true">
+          <rect width="512" height="512" rx="112" fill="#0B0F19" stroke="#263147" stroke-width="14"/>
+          <path d="M124 148 H388 L124 364 H388" fill="none" stroke="#FF7A18" stroke-width="48" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="124" cy="148" r="24" fill="#0B0F19" stroke="#FFB26B" stroke-width="12"/>
+          <circle cx="388" cy="148" r="24" fill="#0B0F19" stroke="#FF7A18" stroke-width="12"/>
+          <circle cx="124" cy="364" r="24" fill="#0B0F19" stroke="#FF5500" stroke-width="12"/>
+          <circle cx="388" cy="364" r="24" fill="#0B0F19" stroke="#FB7185" stroke-width="12"/>
+        </svg>
+        <span class="brand-name">zzzzops</span>
+      </a>
+      <div class="nav-actions">
+        <a class="btn btn-ghost" href="https://zzzzops-app.fly.dev/setup" rel="noopener noreferrer">Setup Guide</a>
+        <a class="btn btn-ghost" href="https://github.com/imMamdouhaboammar/zzzzops" rel="noopener noreferrer">GitHub Repo</a>
+        <a class="btn btn-primary" href="https://github.com/apps/zzzzops/installations/new" rel="noopener noreferrer">Install GitHub App</a>
+      </div>
+    </header>
+
+    <div class="hero">
+      <h1>Autonomous Git-Native Software Factory for GitHub Issues &amp; PRs</h1>
+      <p>Install <strong>zzzzops</strong> on any repository. Every Issue and Pull Request is designed, implemented, reviewed, tested, and CI-repaired inside your own GitHub Actions runner until completely mergeable — with the Merge button always left to you.</p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="https://github.com/apps/zzzzops/installations/new" rel="noopener noreferrer">Install on GitHub (Free)</a>
+        <a class="btn btn-ghost" href="https://github.com/imMamdouhaboammar/zzzzops" rel="noopener noreferrer">View Source on GitHub</a>
+      </div>
+      <div class="pills">
+        <span class="pill">Any AI Provider (BYOK)</span>
+        <span class="pill">Never Auto-Merges</span>
+        <span class="pill">Zero-Trust Sandbox + Key Proxy</span>
+        <span class="pill">Reads AGENTS.md &amp; Repo Skills</span>
+        <span class="pill">Runs in GitHub Actions</span>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <h3>1. Install &amp; Merge Onboarding PR</h3>
+        <p>Installing the GitHub App automatically opens a <code>Set up zzzzops</code> PR with <code>.github/workflows/zzzzops.yml</code> and <code>.zzzops/</code> configuration.</p>
+      </div>
+      <div class="card">
+        <h3>2. Add Your AI API Key</h3>
+        <p>Add <code>NVIDIA_API_KEY</code> (or OpenAI, Claude, OpenRouter, OpenCode, MiniMax, Kimi, DeepSeek, Gemini, or custom) in <strong>Settings &rarr; Secrets &rarr; Actions</strong>.</p>
+      </div>
+      <div class="card">
+        <h3>3. Review &amp; Merge Clean PRs</h3>
+        <p>Open any Issue or PR. <strong>zzzzops</strong> drives the full engineering DAG, fixes failing CI checks, and stops at <code>approve_merge</code> for your final click.</p>
+      </div>
+    </div>
+
+    <section>
+      <h2>Use Any AI Provider (BYOK)</h2>
+      <p style="color: var(--muted);">Your API key never enters the untrusted agent sandbox — it stays inside a localhost-only Key Proxy (<code>127.0.0.1</code>) while code runs as isolated <code>zzzzops-sandbox</code>.</p>
+      <table>
+        <thead>
+          <tr><th>Provider</th><th><code>provider</code> Value</th><th>Protocol</th><th>Default Model</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>NVIDIA Build (default)</td><td><code>nvidia</code></td><td>OpenAI</td><td><code>nvidia/nemotron-3.5-super-vl-120b-a12b</code></td></tr>
+          <tr><td>OpenAI / Codex</td><td><code>openai</code> / <code>codex</code></td><td>OpenAI</td><td><code>gpt-5.3-codex</code></td></tr>
+          <tr><td>Anthropic Claude</td><td><code>anthropic</code> / <code>claude</code></td><td>Anthropic Messages</td><td><code>claude-sonnet-4-5</code></td></tr>
+          <tr><td>OpenRouter</td><td><code>openrouter</code></td><td>OpenAI</td><td><code>anthropic/claude-sonnet-4.5</code></td></tr>
+          <tr><td>OpenCode API</td><td><code>opencode</code></td><td>OpenAI</td><td><code>claude-sonnet-4-5</code></td></tr>
+          <tr><td>MiniMax</td><td><code>minimax</code></td><td>OpenAI</td><td><code>MiniMax-M2.5</code></td></tr>
+          <tr><td>Kimi / Moonshot</td><td><code>kimi</code> / <code>moonshot</code></td><td>OpenAI</td><td><code>kimi-k2.5</code></td></tr>
+          <tr><td>DeepSeek</td><td><code>deepseek</code></td><td>OpenAI</td><td><code>deepseek-chat</code></td></tr>
+          <tr><td>Google Gemini</td><td><code>gemini</code></td><td>OpenAI</td><td><code>gemini-2.5-pro</code></td></tr>
+          <tr><td>Custom Endpoint</td><td><code>custom</code></td><td><code>openai</code> / <code>anthropic</code></td><td>Pass <code>api-base-url</code> &amp; <code>model</code></td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>Example Workflow (<code>.github/workflows/zzzzops.yml</code>)</h2>
+      <pre><code>name: zzzzops
+on:
+  issues: { types: [opened, reopened] }
+  pull_request_target: { types: [opened, synchronize, reopened, ready_for_review] }
+  issue_comment: { types: [created] }
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: zzzzops-${{ github.event.issue.number || github.event.pull_request.number }}
+  cancel-in-progress: false
+jobs:
+  zzzzops:
+    if: github.actor != 'zzzzops[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: imMamdouhaboammar/zzzzops/action@v0.3.0
+        with:
+          provider: nvidia # or openai, anthropic, openrouter, opencode, minimax, kimi, deepseek, custom
+          api-key: ${{ secrets.NVIDIA_API_KEY }}</code></pre>
+    </section>
+
+    <section>
+      <h2>Built for Production Safety</h2>
+      <div class="grid">
+        <div class="card">
+          <h3>Zero-Trust Sandbox &amp; Key Proxy</h3>
+          <p>Untrusted PR code and LLM tools execute as <code>zzzzops-sandbox</code> with <code>*_API_KEY</code>, <code>GH_TOKEN</code>, and OIDC env vars strictly scrubbed.</p>
+        </div>
+        <div class="card">
+          <h3>40-Minute OIDC Token Auto-Refresh</h3>
+          <p>Scoped GitHub App tokens (without <code>workflows</code> write permission) automatically refresh via Actions OIDC so long-running tasks never expire.</p>
+        </div>
+        <div class="card">
+          <h3>Repo-Native Context &amp; Skills</h3>
+          <p>Automatically loads <code>AGENTS.md</code>, <code>CLAUDE.md</code>, <code>.cursor/rules/*</code>, and <code>.agents/skills/*/SKILL.md</code> with surgical <code>edit_file</code> and <code>grep_search</code>.</p>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <span>zzzzops &mdash; Apache-2.0 Open Source</span>
+      <span>
+        <a href="https://github.com/apps/zzzzops" rel="noopener noreferrer">GitHub App</a> &middot;
+        <a href="https://zzzzops-app.fly.dev/setup" rel="noopener noreferrer">Setup Page</a> &middot;
+        <a href="https://github.com/imMamdouhaboammar/zzzzops/blob/main/docs/github-app.md" rel="noopener noreferrer">Operator Runbook</a>
+      </span>
+    </footer>
+  </div>
+</body>
+</html>
