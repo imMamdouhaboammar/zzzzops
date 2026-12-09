@@ -468,7 +468,7 @@ fn resolve_opt_env(opt: Option<String>, env_key: &str, flag: &str) -> Result<Str
 fn event_target(event: &CiEvent) -> (u64, bool) {
     match event {
         CiEvent::IssueOpened { number, .. } => (*number, false),
-        CiEvent::PrUpdated { pr, .. } => (pr.number, true),
+        CiEvent::PrUpdated { pr, .. } | CiEvent::PrReviewRequested { pr, .. } => (pr.number, true),
         CiEvent::Command { number, is_pr, .. } => (*number, *is_pr),
         CiEvent::Ignore { .. } => (0, false),
     }

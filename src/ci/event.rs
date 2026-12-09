@@ -27,6 +27,12 @@ pub enum CiEvent {
         pr: PrLink,
         author: String,
     },
+    PrReviewRequested {
+        pr: PrLink,
+        review_id: u64,
+        review_body: String,
+        reviewer: String,
+    },
     Command {
         number: u64,
         is_pr: bool,
@@ -117,82 +123,53 @@ pub fn classify(event_name: &str, payload: &Value, bot_login: &str) -> CiEvent {
                 "opened" | "synchronize" | "reopened" | "ready_for_review"
             ) =>
         {
-            let Some(pr_obj) = payload.get("pull_request") else {
+            let Some((pr, author)) = extract_pr_link(payload, sender_login) else {
                 return CiEvent::Ignore {
                     reason: "unsupported_event",
                 };
             };
-            let number = pr_obj
-                .get("number")
-                .and_then(Value::as_u64)
-                .or_else(|| payload.get("number").and_then(Value::as_u64))
-                .unwrap_or(0);
-            let head_sha = pr_obj
-                .get("head")
-                .and_then(|h| h.get("sha"))
+            CiEvent::PrUpdated { pr, author }
+        }
+        "pull_request_review" if action == "submitted" => {
+            let review_state = payload
+                .get("review")
+                .and_then(|r| r.get("state"))
                 .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            if number == 0 || head_sha.is_empty() {
+                .unwrap_or("");
+            if !review_state.eq_ignore_ascii_case("changes_requested") {
                 return CiEvent::Ignore {
                     reason: "unsupported_event",
                 };
             }
-            let head_ref = pr_obj
-                .get("head")
-                .and_then(|h| h.get("ref"))
+            let Some((pr, _author)) = extract_pr_link(payload, sender_login) else {
+                return CiEvent::Ignore {
+                    reason: "unsupported_event",
+                };
+            };
+            let review_id = payload
+                .get("review")
+                .and_then(|r| r.get("id"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let review_body = payload
+                .get("review")
+                .and_then(|r| r.get("body"))
                 .and_then(Value::as_str)
                 .unwrap_or("")
+                .trim()
                 .to_string();
-            let head_repo_val = pr_obj.get("head").and_then(|h| h.get("repo"));
-            let head_repo = head_repo_val
-                .and_then(|r| r.get("full_name"))
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let base_ref = pr_obj
-                .get("base")
-                .and_then(|b| b.get("ref"))
-                .and_then(Value::as_str)
-                .unwrap_or("main")
-                .to_string();
-            let base_repo = pr_obj
-                .get("base")
-                .and_then(|b| b.get("repo"))
-                .and_then(|r| r.get("full_name"))
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let fork_flag = head_repo_val
-                .and_then(|r| r.get("fork"))
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let deleted_fork = matches!(head_repo_val, Some(Value::Null));
-            let repo_mismatch =
-                !head_repo.is_empty() && !base_repo.is_empty() && head_repo != base_repo;
-            let is_fork = deleted_fork || repo_mismatch || fork_flag;
-            let url = pr_obj
-                .get("html_url")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(String::from);
-            let author = pr_obj
-                .get("user")
+            let reviewer = payload
+                .get("review")
+                .and_then(|r| r.get("user"))
                 .and_then(|u| u.get("login"))
                 .and_then(Value::as_str)
                 .unwrap_or(sender_login)
                 .to_string();
-
-            CiEvent::PrUpdated {
-                pr: PrLink {
-                    number,
-                    head_sha,
-                    head_repo,
-                    head_ref,
-                    base_ref,
-                    is_fork,
-                    url,
-                },
-                author,
+            CiEvent::PrReviewRequested {
+                pr,
+                review_id,
+                review_body,
+                reviewer,
             }
         }
         "issue_comment" if action == "created" => {
@@ -222,6 +199,79 @@ pub fn classify(event_name: &str, payload: &Value, bot_login: &str) -> CiEvent {
             reason: "unsupported_event",
         },
     }
+}
+
+fn extract_pr_link(payload: &Value, sender_login: &str) -> Option<(PrLink, String)> {
+    let pr_obj = payload.get("pull_request")?;
+    let number = pr_obj
+        .get("number")
+        .and_then(Value::as_u64)
+        .or_else(|| payload.get("number").and_then(Value::as_u64))
+        .unwrap_or(0);
+    let head_sha = pr_obj
+        .get("head")
+        .and_then(|h| h.get("sha"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    if number == 0 || head_sha.is_empty() {
+        return None;
+    }
+    let head_ref = pr_obj
+        .get("head")
+        .and_then(|h| h.get("ref"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let head_repo_val = pr_obj.get("head").and_then(|h| h.get("repo"));
+    let head_repo = head_repo_val
+        .and_then(|r| r.get("full_name"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let base_ref = pr_obj
+        .get("base")
+        .and_then(|b| b.get("ref"))
+        .and_then(Value::as_str)
+        .unwrap_or("main")
+        .to_string();
+    let base_repo = pr_obj
+        .get("base")
+        .and_then(|b| b.get("repo"))
+        .and_then(|r| r.get("full_name"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let fork_flag = head_repo_val
+        .and_then(|r| r.get("fork"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let deleted_fork = matches!(head_repo_val, Some(Value::Null));
+    let repo_mismatch = !head_repo.is_empty() && !base_repo.is_empty() && head_repo != base_repo;
+    let is_fork = deleted_fork || repo_mismatch || fork_flag;
+    let url = pr_obj
+        .get("html_url")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let author = pr_obj
+        .get("user")
+        .and_then(|u| u.get("login"))
+        .and_then(Value::as_str)
+        .unwrap_or(sender_login)
+        .to_string();
+
+    Some((
+        PrLink {
+            number,
+            head_sha,
+            head_repo,
+            head_ref,
+            base_ref,
+            is_fork,
+            url,
+        },
+        author,
+    ))
 }
 
 fn extract_issue(payload: &Value) -> Option<(&Value, u64)> {

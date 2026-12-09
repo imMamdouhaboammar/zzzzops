@@ -37,6 +37,10 @@ inputs:
     description: "Maximum agent tool turns per workflow node"
     required: false
     default: "40"
+  graph:
+    description: "Workflow graph for issues: fast (3 LLM steps, 3-8 min) or default (full adversarial review)"
+    required: false
+    default: "fast"
   bootstrap-deps:
     description: "Auto-install repository dependencies (bun/npm/pnpm) before running zzzzops when lockfiles are present"
     required: false
@@ -296,6 +300,7 @@ runs:
         ZZZOPS_AI_PROTOCOL: ${{ inputs.api-protocol }}
         ZZZOPS_AI_MODEL: ${{ inputs.model }}
         ZZZOPS_AI_FALLBACK_MODEL: ${{ inputs.fallback-model }}
+        ZZZOPS_CI_GRAPH: ${{ inputs.graph }}
         NVIDIA_PARALLEL_MAX_TURNS: ${{ inputs.max-turns }}
         ZZZOPS_NVIDIA_PARALLEL_SCRIPT: ${{ github.action_path }}/agent/nvp-agent.ts
         ZZZOPS_KEY_PRESENT: ${{ steps.proxy.outputs.key_present }}

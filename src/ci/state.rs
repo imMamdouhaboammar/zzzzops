@@ -21,7 +21,7 @@ pub fn ensure_goal_for_event(
     event: &CiEvent,
     payload: &Value,
 ) -> Result<Option<u64>> {
-    let (_git, state, _graphs) = load_repo_and_graphs(g, true)?;
+    let (git, state, graphs) = load_repo_and_graphs(g, true)?;
     match event {
         CiEvent::IssueOpened {
             number,
@@ -39,13 +39,87 @@ pub fn ensure_goal_for_event(
             } else {
                 format!("{safe_title}\n\n{body}")
             };
+            let requested_graph = std::env::var("ZZZOPS_CI_GRAPH")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let graph_name = match requested_graph.as_deref() {
+                Some(name) if graphs.contains_key(name) => name.to_string(),
+                _ if graphs.contains_key("fast") => "fast".to_string(),
+                _ => "default".to_string(),
+            };
+            let skip: Vec<&str> = graphs
+                .get(&graph_name)
+                .filter(|gr| gr.nodes.contains_key("approve_design"))
+                .map(|_| vec!["approve_design"])
+                .unwrap_or_default();
             let spec_val = json!({
                 "title": safe_title,
                 "spec": truncate_spec(&raw_spec),
-                "graph": "default",
-                "skip": ["approve_design"],
+                "graph": graph_name,
+                "skip": skip,
                 "request_key": req_key,
                 "links": { "issue": number },
+            });
+            create_goal_via_new(g, &spec_val).map(Some)
+        }
+        CiEvent::PrReviewRequested {
+            pr,
+            review_id,
+            review_body,
+            reviewer,
+        } => {
+            let repo_full = payload["repository"]["full_name"].as_str().unwrap_or("");
+            let feedback = collect_review_feedback(
+                &git.repo_root,
+                repo_full,
+                pr.number,
+                *review_id,
+                review_body,
+                reviewer,
+                is_offline(g.offline),
+            );
+            let existing = state.goals.iter().rev().find(|(_, doc)| {
+                doc["state"].as_str() == Some("open")
+                    && (doc["links"]["pr"]["number"].as_u64() == Some(pr.number)
+                        || doc["records"]["integrate"]["output"]["pr"]["number"].as_u64()
+                            == Some(pr.number)
+                        || doc["records"]["publish"]["output"]["pr"]["number"].as_u64()
+                            == Some(pr.number))
+            });
+            if let Some((&gid, doc)) = existing {
+                if doc
+                    .get("records")
+                    .and_then(|r| r.get("implement"))
+                    .is_some()
+                {
+                    if let Err(e) = run_reopen(
+                        g,
+                        ReopenArgs {
+                            goal: gid.to_string(),
+                            node: "implement".into(),
+                            note: feedback,
+                        },
+                    ) {
+                        eprintln!("ci-run: reopen implement on G{gid} for PR review skipped: {e}");
+                    }
+                }
+                return Ok(Some(gid));
+            }
+            let short_sha = &pr.head_sha[..pr.head_sha.len().min(12)];
+            let req_key = format!("gh-pr-review-{}-{review_id}-{short_sha}", pr.number);
+            if let Some(&gid) = find_request_key(&state.goals, &req_key).first() {
+                return Ok(Some(gid));
+            }
+            let pr_title = payload["pull_request"]["title"].as_str().unwrap_or("");
+            let safe_title = sanitize_title(pr_title, pr.number, "Address PR review");
+            let raw_spec = format!("{safe_title}\n\n{feedback}");
+            let spec_val = json!({
+                "title": safe_title,
+                "spec": truncate_spec(&raw_spec),
+                "graph": "pr_repair",
+                "request_key": req_key,
+                "links": { "pr": pr },
             });
             create_goal_via_new(g, &spec_val).map(Some)
         }
@@ -147,7 +221,7 @@ pub fn ensure_goal_for_event(
             {
                 let num_str = number.to_string();
                 match run_gh_json(
-                    &_git.repo_root,
+                    &git.repo_root,
                     &[
                         "pr",
                         "view",
@@ -388,4 +462,44 @@ pub fn push_zzzops_refs(g: &GlobalOpts) {
     if let Err(e) = git.push_cas(&remote, &refs_slice) {
         eprintln!("ci-run: warning: failed pushing zzzzops refs to {remote}: {e}");
     }
+}
+
+fn collect_review_feedback(
+    repo_root: &Path,
+    repo_full: &str,
+    pr_number: u64,
+    review_id: u64,
+    review_body: &str,
+    reviewer: &str,
+    offline: bool,
+) -> String {
+    let mut parts = vec![format!(
+        "PR #{pr_number} review changes requested by @{reviewer}:"
+    )];
+    if !review_body.trim().is_empty() {
+        parts.push(review_body.trim().to_string());
+    }
+    if !offline && !repo_full.is_empty() && review_id > 0 {
+        let endpoint = format!("repos/{repo_full}/pulls/{pr_number}/reviews/{review_id}/comments");
+        if let Ok(Value::Array(comments)) = run_gh_json(repo_root, &["api", &endpoint]) {
+            let mut lines = Vec::new();
+            for c in comments.iter().take(25) {
+                let path = c.get("path").and_then(Value::as_str).unwrap_or("unknown");
+                let line = c
+                    .get("line")
+                    .or_else(|| c.get("original_line"))
+                    .and_then(Value::as_u64)
+                    .map(|n| format!(":{n}"))
+                    .unwrap_or_default();
+                let body = c.get("body").and_then(Value::as_str).unwrap_or("").trim();
+                if !body.is_empty() {
+                    lines.push(format!("- `{path}{line}`: {body}"));
+                }
+            }
+            if !lines.is_empty() {
+                parts.push(format!("Inline review comments:\n{}", lines.join("\n")));
+            }
+        }
+    }
+    truncate_spec(&parts.join("\n\n"))
 }
