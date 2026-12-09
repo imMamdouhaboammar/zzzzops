@@ -150,33 +150,36 @@ export interface ResolveProviderInput {
   fallbackModel?: string;
 }
 
+function firstNonEmpty(...values: Array<string | undefined>): string {
+  for (const v of values) {
+    const trimmed = (v || "").trim();
+    if (trimmed) return trimmed;
+  }
+  return "";
+}
+
 export function resolveProviderConfig(
   input: ResolveProviderInput = {},
 ): ResolvedProviderConfig {
   const provider = normalizeProviderName(
-    input.provider ?? process.env.ZZZOPS_AI_PROVIDER,
+    firstNonEmpty(input.provider, process.env.ZZZOPS_AI_PROVIDER),
   );
   const preset = PROVIDER_PRESETS[provider];
 
-  const rawProtocol = (
-    input.protocol ??
-    process.env.ZZZOPS_AI_PROTOCOL ??
-    preset?.protocol ??
-    "openai"
-  )
-    .trim()
-    .toLowerCase();
+  const rawProtocol = firstNonEmpty(
+    input.protocol,
+    process.env.ZZZOPS_AI_PROTOCOL,
+    preset?.protocol,
+    "openai",
+  ).toLowerCase();
   const protocol: ApiProtocol = rawProtocol === "anthropic" ? "anthropic" : "openai";
 
-  const rawBaseUrl = (
-    input.baseUrl ??
-    process.env.ZZZOPS_AI_UPSTREAM_BASE_URL ??
-    process.env.NVIDIA_UPSTREAM_BASE_URL ??
-    preset?.baseUrl ??
-    ""
-  )
-    .trim()
-    .replace(/\/+$/, "");
+  const rawBaseUrl = firstNonEmpty(
+    input.baseUrl,
+    process.env.ZZZOPS_AI_UPSTREAM_BASE_URL,
+    process.env.NVIDIA_UPSTREAM_BASE_URL,
+    preset?.baseUrl,
+  ).replace(/\/+$/, "");
 
   if (!rawBaseUrl) {
     throw new Error(
@@ -184,21 +187,19 @@ export function resolveProviderConfig(
     );
   }
 
-  const model = (
-    input.model ??
-    process.env.ZZZOPS_AI_MODEL ??
-    process.env.NVIDIA_PARALLEL_MODEL ??
-    preset?.defaultModel ??
-    ""
-  ).trim();
+  const model = firstNonEmpty(
+    input.model,
+    process.env.ZZZOPS_AI_MODEL,
+    process.env.NVIDIA_PARALLEL_MODEL,
+    preset?.defaultModel,
+  );
 
-  const fallbackModel = (
-    input.fallbackModel ??
-    process.env.ZZZOPS_AI_FALLBACK_MODEL ??
-    process.env.NVIDIA_PARALLEL_FALLBACK_MODEL ??
-    preset?.fallbackModel ??
-    ""
-  ).trim();
+  const fallbackModel = firstNonEmpty(
+    input.fallbackModel,
+    process.env.ZZZOPS_AI_FALLBACK_MODEL,
+    process.env.NVIDIA_PARALLEL_FALLBACK_MODEL,
+    preset?.fallbackModel,
+  );
 
   const authHeader: AuthHeaderMode =
     protocol === "anthropic" ? "x-api-key" : preset?.authHeader ?? "bearer";

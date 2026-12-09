@@ -351,6 +351,22 @@ describe("nvp-agent", () => {
       protocol: "openai",
       model: "my-coder-1",
     });
+
+    // Empty-string GitHub Actions env vars must fall back to preset defaults.
+    expect(
+      resolveProviderConfig({
+        provider: "nvidia",
+        baseUrl: "",
+        protocol: "",
+        model: "",
+        fallbackModel: "",
+      }),
+    ).toMatchObject({
+      provider: "nvidia",
+      baseUrl: "https://integrate.api.nvidia.com/v1",
+      protocol: "openai",
+      model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    });
   });
 
   test("pro_tools_edit_file_grep_search_sliced_read_and_repo_context_discovery", async () => {
