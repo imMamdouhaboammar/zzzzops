@@ -415,7 +415,13 @@ async fn webhook_dispatches_installation_events_and_ignores_others() {
         .await
         .unwrap();
     assert!(resp_added.status().is_success());
-    assert_eq!(dispatcher.recorded().len(), 1);
+    assert_eq!(
+        dispatcher.recorded(),
+        vec![WebhookEvent::InstallationRepositoriesAdded {
+            installation_id: 42,
+            repositories: vec!["acme/repo-b".to_string()],
+        }]
+    );
 
     // push event -> 204 No Content, not dispatched
     let push_payload = br#"{"ref":"refs/heads/main"}"#;
@@ -746,6 +752,133 @@ async fn token_rejects_wrong_issuer() {
 
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
     assert!(github.recorded_mints().is_empty());
+}
+
+#[tokio::test]
+async fn token_rejects_missing_audience() {
+    #[derive(Serialize)]
+    struct ClaimsWithoutAudience {
+        iss: String,
+        exp: u64,
+        iat: u64,
+        repository: String,
+        repository_id: String,
+    }
+
+    let keypair = RsaKeypair::generate("k1");
+    let github = FakeGitHubApi::with_repo("acme/demo", 777);
+    let app = build_router(make_state(
+        StubJwksProvider::single(keypair.jwk.clone()),
+        github.clone(),
+        Arc::new(RecordingDispatcher::default()),
+    ));
+
+    let now = now_secs();
+    let mut header = Header::new(Algorithm::RS256);
+    header.kid = Some(keypair.kid.clone());
+    let jwt = jsonwebtoken::encode(
+        &header,
+        &ClaimsWithoutAudience {
+            iss: GITHUB_OIDC_ISSUER.to_string(),
+            exp: now + 300,
+            iat: now,
+            repository: "acme/demo".to_string(),
+            repository_id: "123456".to_string(),
+        },
+        &keypair.encoding_key,
+    )
+    .expect("sign test OIDC JWT without aud");
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/token")
+                .header(header::AUTHORIZATION, format!("Bearer {jwt}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    assert!(github.recorded_mints().is_empty());
+}
+
+#[tokio::test]
+async fn token_debounces_unknown_kid_jwks_refetch() {
+    let keypair_1 = RsaKeypair::generate("kid-1");
+    let keypair_2 = RsaKeypair::generate("kid-2");
+    let keypair_3 = RsaKeypair::generate("kid-3");
+    let jwks = StubJwksProvider::sequence(vec![
+        JwkSet {
+            keys: vec![keypair_1.jwk.clone()],
+        },
+        JwkSet {
+            keys: vec![keypair_1.jwk.clone()],
+        },
+    ]);
+    let github = FakeGitHubApi::with_repo("acme/demo", 101);
+    let state = make_state(
+        jwks.clone(),
+        github.clone(),
+        Arc::new(RecordingDispatcher::default()),
+    );
+
+    let now = now_secs();
+    let claims = TestOidcClaims {
+        iss: GITHUB_OIDC_ISSUER.to_string(),
+        aud: TEST_AUDIENCE.to_string(),
+        exp: now + 300,
+        iat: now,
+        repository: "acme/demo".to_string(),
+        repository_id: "55".to_string(),
+    };
+
+    // 1. Prime cache with kid-1
+    let resp1 = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/token")
+                .header(header::AUTHORIZATION, format!("Bearer {}", keypair_1.sign_oidc(&claims)))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp1.status(), StatusCode::OK);
+    assert_eq!(jwks.fetches(), 1);
+
+    // 2. Unknown kid-2 triggers one refresh (fetches == 2)
+    let resp2 = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/token")
+                .header(header::AUTHORIZATION, format!("Bearer {}", keypair_2.sign_oidc(&claims)))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp2.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(jwks.fetches(), 2);
+
+    // 3. Another unknown kid-3 within 30s cooldown must NOT trigger an outbound JWKS fetch
+    let resp3 = build_router(state)
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/token")
+                .header(header::AUTHORIZATION, format!("Bearer {}", keypair_3.sign_oidc(&claims)))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp3.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(jwks.fetches(), 2);
 }
 
 #[test]

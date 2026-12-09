@@ -21,6 +21,9 @@ pub const GITHUB_OIDC_ISSUER: &str = "https://token.actions.githubusercontent.co
 pub const GITHUB_OIDC_JWKS_URL: &str =
     "https://token.actions.githubusercontent.com/.well-known/jwks";
 pub const JWKS_CACHE_TTL: Duration = Duration::from_secs(60 * 60);
+pub const UNKNOWN_KID_REFRESH_COOLDOWN: Duration = Duration::from_secs(30);
+const HTTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const HTTP_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Error)]
 pub enum JwksError {
@@ -46,6 +49,8 @@ impl HttpJwksProvider {
     pub fn new(url: Option<String>) -> Result<Self, reqwest::Error> {
         let client = reqwest::Client::builder()
             .user_agent("zzzzops-app")
+            .connect_timeout(HTTP_CONNECT_TIMEOUT)
+            .timeout(HTTP_REQUEST_TIMEOUT)
             .build()?;
         Ok(Self {
             client,
@@ -118,13 +123,20 @@ struct CachedJwks {
     fetched_at: Instant,
 }
 
+#[derive(Default)]
+struct JwksCacheState {
+    entry: Option<CachedJwks>,
+    last_unknown_kid_refresh: Option<Instant>,
+}
+
 /// Verifies GitHub Actions OIDC JWTs against a 1-hour cached JWKS.
 pub struct OidcVerifier {
     provider: Arc<dyn JwksProvider>,
     expected_issuer: String,
     expected_audience: String,
     ttl: Duration,
-    cache: RwLock<Option<CachedJwks>>,
+    unknown_kid_cooldown: Duration,
+    cache: RwLock<JwksCacheState>,
 }
 
 impl OidcVerifier {
@@ -134,7 +146,8 @@ impl OidcVerifier {
             expected_issuer: GITHUB_OIDC_ISSUER.to_string(),
             expected_audience,
             ttl: JWKS_CACHE_TTL,
-            cache: RwLock::new(None),
+            unknown_kid_cooldown: UNKNOWN_KID_REFRESH_COOLDOWN,
+            cache: RwLock::new(JwksCacheState::default()),
         }
     }
 
@@ -149,6 +162,7 @@ impl OidcVerifier {
         let decoding_key = self.resolve_decoding_key(&kid).await?;
 
         let mut validation = Validation::new(Algorithm::RS256);
+        validation.set_required_spec_claims(&["exp", "iss", "aud"]);
         validation.set_issuer(&[&self.expected_issuer]);
         validation.set_audience(&[&self.expected_audience]);
         validation.validate_exp = true;
@@ -165,14 +179,25 @@ impl OidcVerifier {
 
     async fn resolve_decoding_key(&self, kid: &str) -> Result<DecodingKey, OidcError> {
         // 1. Check fresh cache without forcing a refetch.
-        let cached_jwk = {
+        let (cached_jwk, cache_is_fresh, in_unknown_kid_cooldown) = {
             let guard = self.cache.read().await;
-            match guard.as_ref() {
-                Some(entry) if entry.fetched_at.elapsed() < self.ttl => {
-                    entry.jwks.find(kid).cloned()
-                }
-                _ => None,
-            }
+            let cache_is_fresh = matches!(
+                guard.entry.as_ref(),
+                Some(entry) if entry.fetched_at.elapsed() < self.ttl
+            );
+            let cached_jwk = if cache_is_fresh {
+                guard
+                    .entry
+                    .as_ref()
+                    .and_then(|entry| entry.jwks.find(kid).cloned())
+            } else {
+                None
+            };
+            let in_cooldown = matches!(
+                guard.last_unknown_kid_refresh,
+                Some(last) if last.elapsed() < self.unknown_kid_cooldown
+            );
+            (cached_jwk, cache_is_fresh, in_cooldown)
         };
 
         if let Some(jwk) = cached_jwk {
@@ -180,15 +205,25 @@ impl OidcVerifier {
                 .map_err(|err| OidcError::InvalidJwk(err.to_string()));
         }
 
-        // 2. Cache miss/expired OR unknown kid -> refetch JWKS once.
+        // 2. If cache is still fresh and we already refreshed for an unknown kid recently,
+        // skip outbound fetch to prevent cache-busting fetch amplification.
+        if cache_is_fresh && in_unknown_kid_cooldown {
+            return Err(OidcError::UnknownKid(kid.to_string()));
+        }
+
+        // 3. Cache miss/expired OR unknown kid outside cooldown -> refetch JWKS once.
         let fresh_jwks = self.provider.fetch_jwks().await?;
         let found = fresh_jwks.find(kid).cloned();
+        let now = Instant::now();
         {
             let mut guard = self.cache.write().await;
-            *guard = Some(CachedJwks {
+            guard.entry = Some(CachedJwks {
                 jwks: fresh_jwks,
-                fetched_at: Instant::now(),
+                fetched_at: now,
             });
+            if cache_is_fresh {
+                guard.last_unknown_kid_refresh = Some(now);
+            }
         }
 
         let jwk = found.ok_or_else(|| OidcError::UnknownKid(kid.to_string()))?;

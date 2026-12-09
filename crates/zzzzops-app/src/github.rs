@@ -1,7 +1,7 @@
 //! GitHub App REST API client, App JWT signing, and injectable `GitHubApi` trait.
 
 use std::collections::BTreeMap;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub const DEFAULT_GITHUB_API_BASE: &str = "https://api.github.com";
+const HTTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const HTTP_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Fine-grained installation token permissions map.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,6 +136,8 @@ impl ReqwestGitHubApi {
             .map_err(|err| GitHubError::InvalidPrivateKey(err.to_string()))?;
         let client = reqwest::Client::builder()
             .user_agent("zzzzops-app")
+            .connect_timeout(HTTP_CONNECT_TIMEOUT)
+            .timeout(HTTP_REQUEST_TIMEOUT)
             .build()?;
         Ok(Self {
             client,
