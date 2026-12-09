@@ -83,17 +83,11 @@ pub fn classify(event_name: &str, payload: &Value, bot_login: &str) -> CiEvent {
 
     match event_name {
         "issues" if matches!(action, "opened" | "reopened") => {
-            let Some(issue) = payload.get("issue") else {
+            let Some((issue, number)) = extract_issue(payload) else {
                 return CiEvent::Ignore {
                     reason: "unsupported_event",
                 };
             };
-            let number = issue.get("number").and_then(Value::as_u64).unwrap_or(0);
-            if number == 0 {
-                return CiEvent::Ignore {
-                    reason: "unsupported_event",
-                };
-            }
             let title = issue
                 .get("title")
                 .and_then(Value::as_str)
@@ -212,17 +206,11 @@ pub fn classify(event_name: &str, payload: &Value, bot_login: &str) -> CiEvent {
                     reason: "unsupported_event",
                 };
             };
-            let Some(issue) = payload.get("issue") else {
+            let Some((issue, number)) = extract_issue(payload) else {
                 return CiEvent::Ignore {
                     reason: "unsupported_event",
                 };
             };
-            let number = issue.get("number").and_then(Value::as_u64).unwrap_or(0);
-            if number == 0 {
-                return CiEvent::Ignore {
-                    reason: "unsupported_event",
-                };
-            }
             let is_pr = issue
                 .get("pull_request")
                 .is_some_and(|v| !v.is_null());
@@ -236,6 +224,12 @@ pub fn classify(event_name: &str, payload: &Value, bot_login: &str) -> CiEvent {
             reason: "unsupported_event",
         },
     }
+}
+
+fn extract_issue(payload: &Value) -> Option<(&Value, u64)> {
+    let issue = payload.get("issue")?;
+    let number = issue.get("number").and_then(Value::as_u64).filter(|&n| n > 0)?;
+    Some((issue, number))
 }
 
 fn has_skip_label(payload: &Value) -> bool {

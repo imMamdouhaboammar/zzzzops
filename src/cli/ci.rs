@@ -64,9 +64,14 @@ pub fn run(g: &GlobalOpts, args: CiRunArgs) -> Result<CliOutput> {
     let repo_full = payload["repository"]["full_name"].as_str().map(String::from);
     let repo_url = payload["repository"]["html_url"].as_str();
 
+    let res = run_classified(g, &args, event, &payload, repo_full.as_deref(), repo_url);
+    push_zzzops_refs(g);
+    res
+}
+
+fn run_classified(g: &GlobalOpts, args: &CiRunArgs, event: CiEvent, payload: &Value, repo_full: Option<&str>, repo_url: Option<&str>) -> Result<CliOutput> {
     if let CiEvent::Ignore { reason } = event {
         eprintln!("ci-run: ignored event ({reason})");
-        push_zzzops_refs(g);
         return Ok(outcome_out("ignored", None, None, Some(reason), 0));
     }
 
@@ -77,34 +82,23 @@ pub fn run(g: &GlobalOpts, args: CiRunArgs) -> Result<CliOutput> {
                 g.repo.clone().unwrap_or_else(|| std::env::current_dir().unwrap_or_default())
             });
             let body = render_setup_comment(repo_url);
-            upsert_sticky_comment(&root, repo_full.as_deref(), target_num, is_pr, SETUP_MARKER, &body)?;
+            upsert_sticky_comment(&root, repo_full, target_num, is_pr, SETUP_MARKER, &body)?;
         }
         eprintln!("ci-run: ZZZOPS_KEY_PRESENT!=1; posted setup comment on #{target_num}");
-        push_zzzops_refs(g);
-        return Ok(outcome_out(
-            "missing_secret",
-            None,
-            None,
-            Some("NVIDIA_API_KEY secret is not configured"),
-            0,
-        ));
+        return Ok(outcome_out("missing_secret", None, None, Some("NVIDIA_API_KEY secret is not configured"), 0));
     }
 
     let git = discover_git(g)?;
     if !git.repo_root.join(".zzzops").join("POLICY.json").is_file() {
         eprintln!("ci-run: bootstrapping .zzzops/ with commit=false");
-        bootstrap::run(
-            g,
-            BootstrapArgs { dir: Some(git.repo_root.clone()), dry_run: false, force: false, commit: false },
-        )?;
+        bootstrap::run(g, BootstrapArgs { dir: Some(git.repo_root.clone()), dry_run: false, force: false, commit: false })?;
     }
 
-    let Some(gid) = ensure_goal_for_event(g, &event, &payload)? else {
-        push_zzzops_refs(g);
+    let Some(gid) = ensure_goal_for_event(g, &event, payload)? else {
         return Ok(outcome_out("ignored", None, None, Some("no_matching_goal"), 0));
     };
 
-    let drive = drive_goal(g, &args, gid)?;
+    let drive = drive_goal(g, args, gid)?;
     let (_git, state, _graphs) = load_repo_and_graphs(g, false)?;
     let doc = state.goals.get(&gid).cloned().unwrap_or_else(|| json!({}));
     let (pr_number, pr_url) = extract_pr_info(&doc);
@@ -117,7 +111,7 @@ pub fn run(g: &GlobalOpts, args: CiRunArgs) -> Result<CliOutput> {
                 if let Some(num) = pr_number.filter(|_| !is_local_pr(pr_url.as_deref())) {
                     mark_pr_ready(&git.repo_root, num)?;
                     let body = render_status_comment(gid, &doc, "ready_for_merge", None, &[]);
-                    upsert_sticky_comment(&git.repo_root, repo_full.as_deref(), num, true, STATUS_MARKER, &body)?;
+                    upsert_sticky_comment(&git.repo_root, repo_full, num, true, STATUS_MARKER, &body)?;
                 }
             }
             ("ready_for_merge", None, 0)
@@ -126,7 +120,7 @@ pub fn run(g: &GlobalOpts, args: CiRunArgs) -> Result<CliOutput> {
             if online {
                 let (cnum, cis_pr) = pr_number.filter(|_| !is_local_pr(pr_url.as_deref())).map(|n| (n, true)).unwrap_or((target_num, is_pr));
                 let body = render_status_comment(gid, &doc, "needs_human", Some(&reason), &failures);
-                let _ = upsert_sticky_comment(&git.repo_root, repo_full.as_deref(), cnum, cis_pr, STATUS_MARKER, &body);
+                let _ = upsert_sticky_comment(&git.repo_root, repo_full, cnum, cis_pr, STATUS_MARKER, &body);
             }
             ("needs_human", Some(reason), 0)
         }
@@ -134,13 +128,12 @@ pub fn run(g: &GlobalOpts, args: CiRunArgs) -> Result<CliOutput> {
             if online {
                 let (cnum, cis_pr) = pr_number.filter(|_| !is_local_pr(pr_url.as_deref())).map(|n| (n, true)).unwrap_or((target_num, is_pr));
                 let body = render_status_comment(gid, &doc, "failed", Some(&reason), &failures);
-                let _ = upsert_sticky_comment(&git.repo_root, repo_full.as_deref(), cnum, cis_pr, STATUS_MARKER, &body);
+                let _ = upsert_sticky_comment(&git.repo_root, repo_full, cnum, cis_pr, STATUS_MARKER, &body);
             }
             ("failed", Some(reason), 1)
         }
     };
 
-    push_zzzops_refs(g);
     Ok(outcome_out(outcome_str, Some(gid), pr_url.as_deref(), reason_opt.as_deref(), exit_code))
 }
 
@@ -234,7 +227,7 @@ fn drive_goal(g: &GlobalOpts, args: &CiRunArgs, gid: u64) -> Result<DriveOutcome
 
     Ok(DriveOutcome::NeedsHuman {
         reason: format!("exceeded {MAX_CI_CYCLES} factory cycles"),
-        failures: collect_open_findings(&load_repo_and_graphs(g, false)?.1.goals[&gid]),
+        failures: load_repo_and_graphs(g, false)?.1.goals.get(&gid).map(collect_open_findings).unwrap_or_default(),
     })
 }
 

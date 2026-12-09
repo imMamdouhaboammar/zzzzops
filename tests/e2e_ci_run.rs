@@ -109,6 +109,9 @@ if len(args) >= 2 and args[0] == "pr" and args[1] == "create":
     sys.exit(0)
 
 if len(args) >= 2 and args[0] == "pr" and args[1] == "ready":
+    if os.environ.get("FAKE_GH_FAIL_PR_READY") == "1":
+        sys.stderr.write("pr ready failed\n")
+        sys.exit(1)
     sys.exit(0)
 
 if len(args) >= 2 and args[0] == "pr" and args[1] == "merge":
@@ -116,6 +119,9 @@ if len(args) >= 2 and args[0] == "pr" and args[1] == "merge":
     sys.exit(2)
 
 if len(args) >= 2 and args[0] in ("issue", "pr") and args[1] == "comment":
+    if os.environ.get("FAKE_GH_FAIL_COMMENT") == "1":
+        sys.stderr.write("comment failed\n")
+        sys.exit(1)
     body = ""
     if "--body" in args:
         idx = args.index("--body")
@@ -863,4 +869,39 @@ fn status_comment_explicitly_lists_not_checked_scanners_never_as_clean() {
     assert!(!rendered.contains("opengrep | clean"));
     assert!(!rendered.contains("| opengrep | code | clean"));
     assert!(rendered.contains("Ready — merge is yours."));
+}
+
+#[test]
+fn push_zzzops_refs_runs_even_when_gh_exit_step_fails() {
+    for fail_env in ["FAKE_GH_FAIL_PR_READY", "FAKE_GH_FAIL_COMMENT"] {
+        let (tmp, work, fake_gh, gh_state, worker_script) = setup_repo(false);
+        let event_file = tmp.path().join("issue.json");
+        std::fs::write(
+            &event_file,
+            serde_json::to_vec(&fixture("issue_opened.json")).unwrap(),
+        )
+        .unwrap();
+
+        let (rc, _out, _err) = run_ci(
+            &work,
+            &fake_gh,
+            &gh_state,
+            Some(&worker_script),
+            "issues",
+            &event_file,
+            &[("ZZZOPS_KEY_PRESENT", "1"), (fail_env, "1")],
+            &["--adapter", "script"],
+        );
+        assert_ne!(rc, 0, "expected non-zero exit when {fail_env}=1");
+
+        let remote_refs = git(&work, &["ls-remote", "origin", "refs/heads/zzzops/*", "refs/zzzops/*"]);
+        assert!(
+            remote_refs.contains("refs/heads/zzzops/goal/g1"),
+            "expected goal ref pushed to remote despite {fail_env}=1: {remote_refs}"
+        );
+        assert!(
+            remote_refs.contains("refs/heads/zzzops/work/g1"),
+            "expected work ref pushed to remote despite {fail_env}=1: {remote_refs}"
+        );
+    }
 }
