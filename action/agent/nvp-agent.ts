@@ -941,20 +941,23 @@ function normalizeVerdicts(
   }
 
   const candidateIds = new Set<string>();
-  const scanArray = (arr: unknown) => {
-    if (!Array.isArray(arr)) return;
-    for (const item of arr) {
-      if (isPlainObject(item) && typeof item.id === "string" && item.id.trim()) {
-        candidateIds.add(item.id.trim());
+  const FINDING_ID_RE = /^[a-z0-9_]+:\d+:\d+$/;
+  const scanAny = (val: unknown) => {
+    if (Array.isArray(val)) {
+      for (const item of val) scanAny(item);
+      return;
+    }
+    if (isPlainObject(val)) {
+      if (typeof val.id === "string" && FINDING_ID_RE.test(val.id.trim())) {
+        candidateIds.add(val.id.trim());
+      }
+      for (const child of Object.values(val)) {
+        scanAny(child);
       }
     }
   };
-  scanArray(card.candidates);
-  if (isPlainObject(card.inputs)) {
-    for (const val of Object.values(card.inputs)) {
-      scanArray(val);
-    }
-  }
+  scanAny(card.candidates);
+  scanAny(card.inputs);
 
   for (const cid of candidateIds) {
     if (!out[cid]) {
