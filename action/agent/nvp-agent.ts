@@ -27,7 +27,7 @@ const MAX_TOKENS = Math.max(
 );
 const MAX_TURNS = Math.max(
   1,
-  Number.parseInt(process.env.NVIDIA_PARALLEL_MAX_TURNS || "15", 10) || 15,
+  Number.parseInt(process.env.NVIDIA_PARALLEL_MAX_TURNS || "40", 10) || 40,
 );
 
 const WORKTREE = resolve(process.env.ZZZOPS_WORKTREE || process.cwd());

@@ -13,7 +13,7 @@ use crate::cli::{discover_git, eval_portfolio, load_repo_and_graphs, CliOutput, 
 use crate::engine::stability::reset_node_failures;
 use crate::error::{ErrorCode, Refused, Result};
 use crate::factory::supervisor::{run_tick, FactoryOpts};
-use crate::git::store::is_offline;
+use crate::git::store::{delete_lease_cas, is_offline};
 use clap::Args;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -260,6 +260,20 @@ fn drive_goal(g: &GlobalOpts, args: &CiRunArgs, gid: u64) -> Result<DriveOutcome
         exclude_nodes: vec!["merge".into()],
         ..Default::default()
     };
+
+    // Single-runner concurrency per Issue/PR means any pre-existing lease on this goal
+    // is an orphan left by an interrupted CI run; clear it before starting cycles.
+    if let Ok((git, state, _)) = load_repo_and_graphs(g, false) {
+        for ((lease_gid, node), lease) in &state.leases {
+            if *lease_gid == gid {
+                if let Err(err) =
+                    delete_lease_cas(&git, state.remote.as_deref(), gid, node, &lease.tip)
+                {
+                    eprintln!("ci-run: failed clearing orphan lease G{gid}/{node}: {err}");
+                }
+            }
+        }
+    }
 
     let shutdown = Arc::new(AtomicBool::new(false));
     let mut counted_gate_failures: BTreeSet<(String, u64)> = BTreeSet::new();
