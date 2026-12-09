@@ -197,6 +197,16 @@ pub fn validate_new_file(val: &Value) -> Vec<String> {
             errors.push(format!("release: {e}"));
         }
     }
+    if let Some(graph) = obj.get("graph") {
+        match graph.as_str() {
+            Some(g)
+                if !g.trim().is_empty()
+                    && !g.contains('\n')
+                    && !g.contains('\r')
+                    && g.len() <= TEXT_LIMIT => {}
+            _ => errors.push("graph must be a non-empty single line".into()),
+        }
+    }
     errors
 }
 

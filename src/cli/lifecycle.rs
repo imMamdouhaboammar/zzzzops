@@ -161,13 +161,24 @@ pub fn run_new(g: &GlobalOpts, args: NewArgs) -> Result<Value> {
         }
     }
 
+    let graph_name = spec
+        .get("graph")
+        .and_then(Value::as_str)
+        .unwrap_or("default");
+    if !graphs.contains_key(graph_name) {
+        return Err(Refused::new(
+            ErrorCode::Validation,
+            format!("unknown graph '{graph_name}'"),
+        ));
+    }
+
     let schema_ver = if spec.get("flow").is_some() { 2 } else { 1 };
     let doc = json!({
         "schema": schema_ver,
         "id": next_id,
         "title": spec["title"],
         "spec": spec["spec"],
-        "graph": "default",
+        "graph": graph_name,
         "state": "open",
         "priority": spec.get("priority").and_then(Value::as_i64).unwrap_or(0),
         "release": rel,
@@ -178,7 +189,6 @@ pub fn run_new(g: &GlobalOpts, args: NewArgs) -> Result<Value> {
         "records": {},
         "created_at": iso(read_now()?),
     });
-    let _ = graphs;
 
     let tip = write_goal_cas(
         &git,
