@@ -78,3 +78,33 @@ fly status
 
 - Tag the release (`v0.3.0`) and confirm release artifacts and SHA-256 checksums exist via the GitHub Releases API.
 - List the App on GitHub Marketplace (free plan) once end-to-end acceptance passes.
+
+## 6. Multi-Provider AI & Autonomous Repo Context
+
+`imMamdouhaboammar/zzzzops/action@v0.3.0` works with any major AI provider via the localhost key proxy (`action/agent/key-proxy.ts`) so API keys never enter the untrusted `zzzzops-sandbox` environment:
+
+| `provider` | Aliases | Protocol | Default Model |
+| :--- | :--- | :--- | :--- |
+| `nvidia` (default) | `nvidia-nim`, `nvidia-build` | OpenAI | `nvidia/nemotron-3.5-super-vl-120b-a12b` |
+| `openai` | `codex`, `openai-codex` | OpenAI | `gpt-5.3-codex` |
+| `anthropic` | `claude` | Anthropic Messages | `claude-sonnet-4-5` |
+| `openrouter` | — | OpenAI | `anthropic/claude-sonnet-4.5` |
+| `opencode` | — | OpenAI | `claude-sonnet-4-5` |
+| `minimax` | — | OpenAI | `MiniMax-M2.5` |
+| `kimi` | `moonshot`, `kimi-code` | OpenAI | `kimi-k2.5` |
+| `deepseek` | — | OpenAI | `deepseek-chat` |
+| `gemini` | `google` | OpenAI | `gemini-2.5-pro` |
+| `groq` / `together` / `xai` | `grok` | OpenAI | Preset default |
+| `custom` | any | `openai` or `anthropic` | Set `api-base-url`, `model`, and optional `api-protocol` |
+
+Example workflow snippet using Anthropic Claude (or OpenAI Codex, OpenRouter, OpenCode, MiniMax, Kimi, DeepSeek):
+
+```yaml
+- uses: imMamdouhaboammar/zzzzops/action@v0.3.0
+  with:
+    provider: anthropic # or openai, openrouter, opencode, minimax, kimi, deepseek, custom
+    api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+    model: claude-sonnet-4-5 # optional override
+```
+
+Before every task, the agent automatically discovers repository rules (`AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `.cursorrules`, `.cursor/rules/*`), repository skills (`.agents/skills/*/SKILL.md`, `skills/*/SKILL.md`), and project manifests (`package.json`, `Cargo.toml`, `pyproject.toml`, `go.mod`, `Makefile`), and bootstraps JS dependencies when lockfiles are present (`bootstrap-deps: true`).

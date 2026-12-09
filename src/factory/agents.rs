@@ -109,13 +109,18 @@ pub fn builtin_adapters() -> BTreeMap<String, AgentAdapter> {
             output_mode: OutputMode::FileOrStdoutJson,
         },
     );
+    let nvp_timeout_ms = std::env::var("ZZZOPS_ADAPTER_TIMEOUT_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map(|ms| ms.max(10_000))
+        .unwrap_or(900_000);
     map.insert(
         "nvidia-parallel".into(),
         AgentAdapter {
             id: "nvidia-parallel".into(),
             program: "bun".into(),
             args: vec!["run".into()],
-            timeout_ms: 360_000,
+            timeout_ms: nvp_timeout_ms,
             env: BTreeMap::new(),
             output_mode: OutputMode::StdoutJson,
         },

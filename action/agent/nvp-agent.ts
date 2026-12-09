@@ -9,18 +9,23 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
+import {
+  ANTHROPIC_API_VERSION,
+  type ApiProtocol,
+  resolveProviderConfig,
+} from "./providers.ts";
+import { discoverRepoContext } from "./repo-context.ts";
 
-const DEFAULT_NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1";
-const NVIDIA_BASE_URL = (
-  process.env.NVIDIA_BASE_URL?.trim() || DEFAULT_NVIDIA_BASE_URL
+const PROVIDER_CFG = resolveProviderConfig();
+const EFFECTIVE_BASE_URL = (
+  process.env.ZZZOPS_AI_BASE_URL?.trim() ||
+  process.env.NVIDIA_BASE_URL?.trim() ||
+  PROVIDER_CFG.baseUrl
 ).replace(/\/+$/, "");
+const API_PROTOCOL: ApiProtocol = PROVIDER_CFG.protocol;
+const DEFAULT_MODEL = PROVIDER_CFG.model;
+const FALLBACK_MODEL = PROVIDER_CFG.fallbackModel;
 
-const DEFAULT_MODEL =
-  process.env.NVIDIA_PARALLEL_MODEL?.trim() ||
-  "nvidia/nemotron-3.5-super-vl-120b-a12b";
-const FALLBACK_MODEL =
-  process.env.NVIDIA_PARALLEL_FALLBACK_MODEL?.trim() ||
-  "nvidia/nemotron-3.5-lightning-30b-a3b";
 const MAX_TOKENS = Math.max(
   8192,
   Number.parseInt(process.env.NVIDIA_PARALLEL_MAX_TOKENS || "8192", 10) || 8192,
@@ -35,8 +40,25 @@ const CARD_FILE = process.env.ZZZOPS_CARD_FILE;
 const OUT_FILE = process.env.ZZZOPS_OUT_FILE;
 const ARTIFACT_FILE = process.env.ZZZOPS_ARTIFACT_FILE;
 
+const SKIP_DIRS = new Set([
+  ".git",
+  "node_modules",
+  "target",
+  "dist",
+  ".next",
+  "__pycache__",
+  ".venv",
+  "venv",
+]);
+
 function loadApiKey(): string {
-  const fromEnv = process.env.NVIDIA_API_KEY || process.env.NVAPI_KEY;
+  const fromEnv =
+    process.env.ZZZOPS_API_KEY ||
+    process.env.NVIDIA_API_KEY ||
+    process.env.NVAPI_KEY ||
+    process.env.OPENAI_API_KEY ||
+    process.env.ANTHROPIC_API_KEY ||
+    process.env.OPENROUTER_API_KEY;
   if (fromEnv?.trim()) return fromEnv.trim();
 
   const envFile = join(homedir(), ".config", "nvidia-parallel", "env");
@@ -49,7 +71,7 @@ function loadApiKey(): string {
       if (eq === -1) continue;
       const k = trimmed.slice(0, eq).trim();
       const v = trimmed.slice(eq + 1).trim().replace(/^['"]|['"]$/g, "");
-      if ((k === "NVIDIA_API_KEY" || k === "NVAPI_KEY") && v) {
+      if ((k === "NVIDIA_API_KEY" || k === "NVAPI_KEY" || k === "ZZZOPS_API_KEY") && v) {
         return v;
       }
     }
@@ -60,20 +82,20 @@ function loadApiKey(): string {
     }
   }
 
-  // When running behind the localhost key-proxy, NVIDIA_BASE_URL is explicitly set
-  // and the proxy injects Authorization: Bearer <key>.
-  if (process.env.NVIDIA_BASE_URL?.trim()) {
+  // Behind the localhost key-proxy, ZZZOPS_AI_BASE_URL / NVIDIA_BASE_URL is set
+  // and the proxy injects provider authentication headers.
+  if (process.env.ZZZOPS_AI_BASE_URL?.trim() || process.env.NVIDIA_BASE_URL?.trim()) {
     return "";
   }
 
   throw new Error(
-    `Missing NVIDIA_API_KEY. Set NVIDIA_API_KEY env var, configure NVIDIA_BASE_URL proxy, or add NVIDIA_API_KEY=... to ${envFile}`,
+    `Missing API key. Set ZZZOPS_API_KEY or NVIDIA_API_KEY, configure ZZZOPS_AI_BASE_URL proxy, or add NVIDIA_API_KEY=... to ${envFile}`,
   );
 }
 
-function resolveInsideWorktree(relPath: string): string {
-  const target = resolve(WORKTREE, relPath || ".");
-  const rel = relative(WORKTREE, target);
+function resolveInsideWorktree(relPath: string, root: string = WORKTREE): string {
+  const target = resolve(root, relPath || ".");
+  const rel = relative(root, target);
   if (rel.startsWith("..") || rel.includes("/../") || target === "/") {
     throw new Error(`Path escapes worktree: ${relPath}`);
   }
@@ -93,6 +115,10 @@ const TOOLS = [
             type: "string",
             description: "Relative directory path (default '.')",
           },
+          recursive: {
+            type: "boolean",
+            description: "If true, recursively list files up to 200 entries",
+          },
         },
       },
     },
@@ -101,11 +127,20 @@ const TOOLS = [
     type: "function",
     function: {
       name: "read_file",
-      description: "Read UTF-8 text content of a file inside the worktree.",
+      description:
+        "Read UTF-8 text content of a file inside the worktree. Supports optional 1-based start_line and end_line for slicing large files.",
       parameters: {
         type: "object",
         properties: {
           path: { type: "string", description: "Relative file path" },
+          start_line: {
+            type: "integer",
+            description: "Optional 1-based start line (inclusive)",
+          },
+          end_line: {
+            type: "integer",
+            description: "Optional 1-based end line (inclusive)",
+          },
         },
         required: ["path"],
       },
@@ -114,9 +149,36 @@ const TOOLS = [
   {
     type: "function",
     function: {
+      name: "edit_file",
+      description:
+        "Perform a surgical exact search-and-replace edit on an existing file. Prefer this over write_file when modifying existing files.",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Relative file path" },
+          target: {
+            type: "string",
+            description: "Exact existing text to replace (including indentation/newlines)",
+          },
+          replacement: {
+            type: "string",
+            description: "Replacement text",
+          },
+          replace_all: {
+            type: "boolean",
+            description: "Replace every occurrence instead of requiring a unique match (default false)",
+          },
+        },
+        required: ["path", "target", "replacement"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "write_file",
       description:
-        "Create or overwrite a file inside the worktree (creates parent directories automatically).",
+        "Create a new file or overwrite a small file inside the worktree (creates parent directories automatically).",
       parameters: {
         type: "object",
         properties: {
@@ -130,9 +192,35 @@ const TOOLS = [
   {
     type: "function",
     function: {
+      name: "grep_search",
+      description:
+        "Search for a substring or regular expression across files inside the worktree. Returns matching 'file:line: content' lines.",
+      parameters: {
+        type: "object",
+        properties: {
+          pattern: {
+            type: "string",
+            description: "Search substring or regex pattern",
+          },
+          path: {
+            type: "string",
+            description: "Optional relative file or directory to scope the search (default '.')",
+          },
+          max_results: {
+            type: "integer",
+            description: "Maximum matching lines to return (default 60)",
+          },
+        },
+        required: ["pattern"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "run_command",
       description:
-        "Run a shell command inside the worktree (for tests, builds, linters, git status/diff).",
+        "Run a shell command inside the worktree (for installing deps, tests, builds, linters, git status/diff).",
       parameters: {
         type: "object",
         properties: {
@@ -201,50 +289,179 @@ const TOOLS = [
   },
 ];
 
-async function executeTool(
+function collectFilesRecursive(
+  dir: string,
+  root: string,
+  out: string[],
+  limit: number,
+): void {
+  if (out.length >= limit) return;
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (out.length >= limit) return;
+    if (SKIP_DIRS.has(entry.name)) continue;
+    const full = join(dir, entry.name);
+    const rel = relative(root, full).replace(/\\/g, "/");
+    if (rel === ".zzzops/worktrees" || rel.startsWith(".zzzops/worktrees/")) continue;
+    if (entry.isDirectory()) {
+      collectFilesRecursive(full, root, out, limit);
+    } else if (entry.isFile()) {
+      out.push(rel);
+    }
+  }
+}
+
+export async function executeTool(
   name: string,
   args: Record<string, unknown>,
+  root: string = WORKTREE,
 ): Promise<{ output: string; finished?: Record<string, unknown> }> {
   try {
     if (name === "list_files") {
-      const target = resolveInsideWorktree(String(args.path || "."));
+      const target = resolveInsideWorktree(String(args.path || "."), root);
+      if (args.recursive === true) {
+        const files: string[] = [];
+        collectFilesRecursive(target, root, files, 200);
+        return { output: JSON.stringify(files) };
+      }
       const entries = readdirSync(target, { withFileTypes: true })
-        .filter((e) => e.name !== ".git" && e.name !== "node_modules" && e.name !== "target")
+        .filter((e) => !SKIP_DIRS.has(e.name))
         .slice(0, 200)
         .map((e) => (e.isDirectory() ? `${e.name}/` : e.name));
       return { output: JSON.stringify(entries) };
     }
 
     if (name === "read_file") {
-      const target = resolveInsideWorktree(String(args.path || ""));
+      const target = resolveInsideWorktree(String(args.path || ""), root);
       if (!existsSync(target) || !statSync(target).isFile()) {
         return { output: `Error: file not found: ${args.path}` };
       }
       const text = readFileSync(target, "utf8");
+      const startLine = Number(args.start_line);
+      const endLine = Number(args.end_line);
+      if (Number.isFinite(startLine) || Number.isFinite(endLine)) {
+        const lines = text.split("\n");
+        const from = Number.isFinite(startLine) ? Math.max(1, Math.floor(startLine)) : 1;
+        const to = Number.isFinite(endLine)
+          ? Math.min(lines.length, Math.floor(endLine))
+          : Math.min(lines.length, from + 300);
+        const sliced = lines
+          .slice(from - 1, to)
+          .map((line, i) => `${from + i}: ${line}`)
+          .join("\n");
+        const header = `Showing lines ${from}-${to} of ${lines.length}\n`;
+        const full = header + sliced;
+        return {
+          output: full.length > 32_768 ? `${full.slice(0, 32_768)}\n...[truncated]` : full,
+        };
+      }
       return {
         output:
           text.length > 32_768
-            ? `${text.slice(0, 32_768)}\n...[truncated]`
+            ? `${text.slice(0, 32_768)}\n...[truncated; pass start_line/end_line to read more]`
             : text,
       };
     }
 
+    if (name === "edit_file") {
+      const target = resolveInsideWorktree(String(args.path || ""), root);
+      if (!existsSync(target) || !statSync(target).isFile()) {
+        return { output: `Error: file not found: ${args.path}` };
+      }
+      const needle = String(args.target ?? "");
+      const replacement = String(args.replacement ?? "");
+      if (!needle) {
+        return { output: "Error: target string cannot be empty" };
+      }
+      const content = readFileSync(target, "utf8");
+      const parts = content.split(needle);
+      const count = parts.length - 1;
+      if (count === 0) {
+        return {
+          output: `Error: target text not found in ${args.path}. Read the relevant lines with read_file and pass the exact text.`,
+        };
+      }
+      if (count > 1 && args.replace_all !== true) {
+        return {
+          output: `Error: target text matched ${count} times in ${args.path}. Include more surrounding context or set replace_all: true.`,
+        };
+      }
+      const updated = parts.join(replacement);
+      writeFileSync(target, updated, "utf8");
+      return {
+        output: `Edited ${args.path} (${count} replacement${count === 1 ? "" : "s"}).`,
+      };
+    }
+
     if (name === "write_file") {
-      const target = resolveInsideWorktree(String(args.path || ""));
+      const target = resolveInsideWorktree(String(args.path || ""), root);
       mkdirSync(dirname(target), { recursive: true });
       writeFileSync(target, String(args.content ?? ""), "utf8");
       return { output: `Wrote ${args.path}` };
+    }
+
+    if (name === "grep_search") {
+      const rawPattern = String(args.pattern || "").trim();
+      if (!rawPattern) return { output: "Error: empty pattern" };
+      const scope = resolveInsideWorktree(String(args.path || "."), root);
+      const maxResults = Math.min(
+        200,
+        Math.max(1, Number(args.max_results) || 60),
+      );
+      let regex: RegExp;
+      try {
+        regex = new RegExp(rawPattern);
+      } catch {
+        const escaped = rawPattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        regex = new RegExp(escaped);
+      }
+
+      const files: string[] = [];
+      if (existsSync(scope) && statSync(scope).isFile()) {
+        files.push(relative(root, scope).replace(/\\/g, "/"));
+      } else {
+        collectFilesRecursive(scope, root, files, 1000);
+      }
+
+      const matches: string[] = [];
+      for (const rel of files) {
+        if (matches.length >= maxResults) break;
+        const abs = join(root, rel);
+        try {
+          const st = statSync(abs);
+          if (st.size > 512_000) continue;
+          const text = readFileSync(abs, "utf8");
+          if (text.includes("\0")) continue;
+          const lines = text.split("\n");
+          for (let i = 0; i < lines.length; i++) {
+            if (regex.test(lines[i])) {
+              matches.push(`${rel}:${i + 1}: ${lines[i].slice(0, 240)}`);
+              if (matches.length >= maxResults) break;
+            }
+          }
+        } catch {
+          // Skip unreadable files.
+        }
+      }
+      return {
+        output: matches.length > 0 ? matches.join("\n") : "No matches found.",
+      };
     }
 
     if (name === "run_command") {
       const cmd = String(args.command || "").trim();
       if (!cmd) return { output: "Error: empty command" };
       const proc = Bun.spawn(["sh", "-lc", cmd], {
-        cwd: WORKTREE,
+        cwd: root,
         stdout: "pipe",
         stderr: "pipe",
       });
-      const timer = setTimeout(() => proc.kill(), 30_000);
+      const timer = setTimeout(() => proc.kill(), 60_000);
       const [stdout, stderr, exitCode] = await Promise.all([
         new Response(proc.stdout).text(),
         new Response(proc.stderr).text(),
@@ -277,52 +494,236 @@ async function executeTool(
   }
 }
 
+interface NormalizedTurn {
+  assistantMessage: Record<string, unknown>;
+  textContent: string;
+  toolCalls: Array<{
+    id: string;
+    name: string;
+    argumentsObj: Record<string, unknown>;
+  }>;
+  promptTokens: number;
+  completionTokens: number;
+}
+
+function toAnthropicTools() {
+  return TOOLS.map((t) => ({
+    name: t.function.name,
+    description: t.function.description,
+    input_schema: t.function.parameters,
+  }));
+}
+
+function toAnthropicRequest(
+  model: string,
+  messages: Array<Record<string, unknown>>,
+): Record<string, unknown> {
+  const systemParts: string[] = [];
+  const anthropicMessages: Array<Record<string, unknown>> = [];
+
+  for (const msg of messages) {
+    if (msg.role === "system") {
+      systemParts.push(String(msg.content || ""));
+      continue;
+    }
+    if (msg.role === "user") {
+      anthropicMessages.push({
+        role: "user",
+        content: String(msg.content || ""),
+      });
+      continue;
+    }
+    if (msg.role === "assistant") {
+      const blocks: Array<Record<string, unknown>> = [];
+      if (typeof msg.content === "string" && msg.content.trim()) {
+        blocks.push({ type: "text", text: msg.content });
+      }
+      if (Array.isArray(msg.tool_calls)) {
+        for (const tc of msg.tool_calls as Array<any>) {
+          let input: Record<string, unknown> = {};
+          try {
+            input = JSON.parse(tc?.function?.arguments || "{}");
+          } catch {
+            input = {};
+          }
+          blocks.push({
+            type: "tool_use",
+            id: String(tc.id || "tool_1"),
+            name: String(tc?.function?.name || ""),
+            input,
+          });
+        }
+      }
+      anthropicMessages.push({
+        role: "assistant",
+        content: blocks.length > 0 ? blocks : [{ type: "text", text: "" }],
+      });
+      continue;
+    }
+    if (msg.role === "tool") {
+      const block = {
+        type: "tool_result",
+        tool_use_id: String(msg.tool_call_id || ""),
+        content: String(msg.content || ""),
+      };
+      const prev = anthropicMessages[anthropicMessages.length - 1];
+      if (prev && prev.role === "user" && Array.isArray(prev.content)) {
+        (prev.content as Array<unknown>).push(block);
+      } else {
+        anthropicMessages.push({
+          role: "user",
+          content: [block],
+        });
+      }
+    }
+  }
+
+  return {
+    model,
+    max_tokens: MAX_TOKENS,
+    temperature: 0.2,
+    system: systemParts.join("\n\n"),
+    tools: toAnthropicTools(),
+    messages: anthropicMessages,
+  };
+}
+
+function parseAnthropicResponse(data: any): NormalizedTurn {
+  const blocks = Array.isArray(data?.content) ? data.content : [];
+  const textParts: string[] = [];
+  const toolCalls: NormalizedTurn["toolCalls"] = [];
+  const openaiToolCalls: Array<Record<string, unknown>> = [];
+
+  for (const b of blocks) {
+    if (b?.type === "text" && typeof b.text === "string") {
+      textParts.push(b.text);
+    } else if (b?.type === "tool_use") {
+      const inputObj = isPlainObject(b.input) ? b.input : {};
+      const id = String(b.id || `tool_${toolCalls.length + 1}`);
+      const name = String(b.name || "");
+      toolCalls.push({ id, name, argumentsObj: inputObj });
+      openaiToolCalls.push({
+        id,
+        type: "function",
+        function: {
+          name,
+          arguments: JSON.stringify(inputObj),
+        },
+      });
+    }
+  }
+
+  const textContent = textParts.join("\n");
+  return {
+    assistantMessage: {
+      role: "assistant",
+      content: textContent || null,
+      ...(openaiToolCalls.length > 0 ? { tool_calls: openaiToolCalls } : {}),
+    },
+    textContent,
+    toolCalls,
+    promptTokens: Number(data?.usage?.input_tokens || 0),
+    completionTokens: Number(data?.usage?.output_tokens || 0),
+  };
+}
+
+function parseOpenAiResponse(data: any): NormalizedTurn {
+  const msg = data?.choices?.[0]?.message;
+  if (!msg) throw new Error("Empty model response");
+  const rawToolCalls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
+  const toolCalls = rawToolCalls.map((tc: any) => {
+    let parsedArgs: Record<string, unknown> = {};
+    try {
+      parsedArgs = JSON.parse(tc?.function?.arguments || "{}");
+    } catch {
+      parsedArgs = {};
+    }
+    return {
+      id: String(tc?.id || ""),
+      name: String(tc?.function?.name || ""),
+      argumentsObj: parsedArgs,
+    };
+  });
+  return {
+    assistantMessage: msg,
+    textContent: String(msg.content || ""),
+    toolCalls,
+    promptTokens: Number(data?.usage?.prompt_tokens || 0),
+    completionTokens: Number(data?.usage?.completion_tokens || 0),
+  };
+}
+
 async function callModel(
   apiKey: string,
   messages: Array<Record<string, unknown>>,
-): Promise<any> {
+): Promise<NormalizedTurn> {
   const candidates = [DEFAULT_MODEL, FALLBACK_MODEL].filter(
     (m, i, arr) => Boolean(m) && arr.indexOf(m) === i,
   );
+  if (candidates.length === 0) {
+    throw new Error("No model configured. Set ZZZOPS_AI_MODEL or choose a provider preset.");
+  }
+
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
+    ...PROVIDER_CFG.extraHeaders,
   };
   if (apiKey) {
-    headers.Authorization = `Bearer ${apiKey}`;
+    if (API_PROTOCOL === "anthropic") {
+      headers["x-api-key"] = apiKey;
+      headers["anthropic-version"] = headers["anthropic-version"] || ANTHROPIC_API_VERSION;
+    } else {
+      headers.Authorization = `Bearer ${apiKey}`;
+    }
   }
+
+  const endpoint =
+    API_PROTOCOL === "anthropic"
+      ? `${EFFECTIVE_BASE_URL}/messages`
+      : `${EFFECTIVE_BASE_URL}/chat/completions`;
 
   let lastErr: unknown;
   for (const model of candidates) {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        const res = await fetch(`${NVIDIA_BASE_URL}/chat/completions`, {
-          method: "POST",
-          headers,
-          signal: AbortSignal.timeout(60_000),
-          body: JSON.stringify({
+    const reqBody =
+      API_PROTOCOL === "anthropic"
+        ? toAnthropicRequest(model, messages)
+        : {
             model,
             messages,
             tools: TOOLS,
             tool_choice: "auto",
             max_tokens: MAX_TOKENS,
             temperature: 0.2,
-          }),
+          };
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const res = await fetch(endpoint, {
+          method: "POST",
+          headers,
+          signal: AbortSignal.timeout(90_000),
+          body: JSON.stringify(reqBody),
         });
-        if (res.ok) return res.json();
-        if (res.status === 429 || res.status === 503) {
+        if (res.ok) {
+          const json = await res.json();
+          return API_PROTOCOL === "anthropic"
+            ? parseAnthropicResponse(json)
+            : parseOpenAiResponse(json);
+        }
+        if (res.status === 429 || res.status === 503 || res.status === 529) {
           lastErr = new Error(`${model} HTTP ${res.status}: ${await res.text()}`);
-          await Bun.sleep(Math.floor((1000 * 2 ** attempt) * (0.5 + Math.random())));
+          await Bun.sleep(Math.floor(1000 * 2 ** attempt * (0.5 + Math.random())));
           continue;
         }
         lastErr = new Error(`${model} API error ${res.status}: ${await res.text()}`);
         break;
       } catch (err) {
         lastErr = err;
-        await Bun.sleep(Math.floor((1000 * 2 ** attempt) * (0.5 + Math.random())));
+        await Bun.sleep(Math.floor(1000 * 2 ** attempt * (0.5 + Math.random())));
       }
     }
   }
-  throw lastErr ?? new Error("NVIDIA API retries exhausted");
+  throw lastErr ?? new Error("AI API retries exhausted");
 }
 
 async function readCardRaw(): Promise<string> {
@@ -358,8 +759,13 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 export function buildUserPrompt(
   card: Record<string, unknown>,
   artifactPath?: string,
+  repoContext?: string,
 ): string {
   const sections: string[] = [];
+
+  if (repoContext && repoContext.trim()) {
+    sections.push(repoContext.trim());
+  }
 
   const meta: Record<string, unknown> = {};
   for (const key of ["goal", "title", "node", "capability", "attempt", "holder", "reason"]) {
@@ -431,8 +837,8 @@ function buildCorrectionResponses(
 }
 
 /**
- * Normalizes the finish payload (or fallback result) to satisfy `card.output_schema`
- * and `card.corrections` across all workflow node types.
+ * Recursively eliminates floating-point numbers to satisfy canonical JSON
+ * integer constraints in `zzzzops` state records.
  */
 export function sanitizeCanonicalJson(value: unknown): unknown {
   if (typeof value === "number") {
@@ -490,7 +896,6 @@ function normalizeFindings(
       continue;
     }
 
-    // New finding: records.rs rejects synthetic IDs without prior_findings match.
     delete copy.id;
     delete copy.status;
     if (typeof copy.follows === "string" && !priorById.has(copy.follows)) {
@@ -513,6 +918,10 @@ function normalizeFindings(
   return normalized;
 }
 
+/**
+ * Normalizes the finish payload (or fallback result) to satisfy `card.output_schema`
+ * and `card.corrections` across all workflow node types.
+ */
 export function normalizeOutput(
   raw: Record<string, unknown>,
   card: Record<string, unknown>,
@@ -595,14 +1004,19 @@ async function main() {
   const apiKey = loadApiKey();
   const cardRaw = await readCardRaw();
   const card = JSON.parse(cardRaw || "{}") as Record<string, unknown>;
-  const prompt = buildUserPrompt(card, ARTIFACT_FILE);
+  const repoContext = discoverRepoContext(WORKTREE);
+  const prompt = buildUserPrompt(card, ARTIFACT_FILE, repoContext);
+
+  const systemPrompt = [
+    "You are a senior autonomous software engineering agent for zzzzops operating inside an isolated Git worktree.",
+    "Follow all discovered Repository Rules & Instructions (AGENTS.md, CLAUDE.md, .cursor/rules/*) and read any relevant Repository Skills (SKILL.md) via read_file before editing code.",
+    "Tools: list_files, grep_search, read_file (with start_line/end_line), edit_file (surgical search/replace — prefer this over write_file for existing files), write_file (for new files), run_command (install deps, build, lint, test), and finish.",
+    "Always verify your changes by running the repository's tests and linters via run_command before calling finish.",
+    "When done, call finish with a concise summary and all fields required by output_schema and corrections.",
+  ].join(" ");
 
   const messages: Array<Record<string, unknown>> = [
-    {
-      role: "system",
-      content:
-        "You are an autonomous zzzzops coding worker operating inside an isolated Git worktree. Use list_files, read_file, write_file, and run_command to implement and verify the task end-to-end. When done, call finish with a concise summary and all fields required by output_schema and corrections.",
-    },
+    { role: "system", content: systemPrompt },
     { role: "user", content: prompt },
   ];
 
@@ -613,35 +1027,23 @@ async function main() {
   let toolCallsCount = 0;
 
   for (let turn = 0; turn < MAX_TURNS; turn++) {
-    const data = await callModel(apiKey, messages);
-    if (data?.usage) {
-      totalPromptTokens += Number(data.usage.prompt_tokens || 0);
-      totalCompletionTokens += Number(data.usage.completion_tokens || 0);
-    }
-    const msg = data?.choices?.[0]?.message;
-    if (!msg) throw new Error("Empty model response");
-    messages.push(msg);
+    const res = await callModel(apiKey, messages);
+    totalPromptTokens += res.promptTokens;
+    totalCompletionTokens += res.completionTokens;
+    messages.push(res.assistantMessage);
 
-    const toolCalls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
-    if (toolCalls.length === 0) {
+    if (res.toolCalls.length === 0) {
       finalResult = {
-        summary: String(msg.content || "Completed"),
+        summary: res.textContent || "Completed",
         model: DEFAULT_MODEL,
         turns: turn + 1,
       };
       break;
     }
 
-    for (const tc of toolCalls) {
+    for (const tc of res.toolCalls) {
       toolCallsCount += 1;
-      const fnName = tc?.function?.name || "";
-      let parsedArgs: Record<string, unknown> = {};
-      try {
-        parsedArgs = JSON.parse(tc?.function?.arguments || "{}");
-      } catch {
-        parsedArgs = {};
-      }
-      const { output, finished } = await executeTool(fnName, parsedArgs);
+      const { output, finished } = await executeTool(tc.name, tc.argumentsObj);
       messages.push({
         role: "tool",
         tool_call_id: tc.id,
@@ -669,6 +1071,7 @@ async function main() {
       ? Math.round((totalCompletionTokens * 1000) / totalMs)
       : 0;
   const metrics = {
+    provider: PROVIDER_CFG.provider,
     model: DEFAULT_MODEL,
     total_ms: Math.round(totalMs),
     prompt_tokens: Math.round(totalPromptTokens),

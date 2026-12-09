@@ -1,8 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildUserPrompt, normalizeOutput, sanitizeCanonicalJson } from "./nvp-agent.ts";
+import {
+  buildUserPrompt,
+  executeTool,
+  normalizeOutput,
+  sanitizeCanonicalJson,
+} from "./nvp-agent.ts";
+import { resolveProviderConfig } from "./providers.ts";
+import { discoverRepoContext } from "./repo-context.ts";
 
 const activeServers: Array<{ stop: (closeActive?: boolean) => void }> = [];
 const tempDirs: string[] = [];
@@ -303,5 +310,172 @@ describe("nvp-agent", () => {
       { target: "design", severity: "major", text: "Missing edge case" },
       { id: "adversary_design:1:1", status: "open" },
     ]);
+  });
+
+  test("provider_presets_resolve_all_major_ai_providers_and_custom", () => {
+    expect(resolveProviderConfig({ provider: "codex" })).toMatchObject({
+      provider: "openai",
+      baseUrl: "https://api.openai.com/v1",
+      protocol: "openai",
+    });
+    expect(resolveProviderConfig({ provider: "claude" })).toMatchObject({
+      provider: "anthropic",
+      baseUrl: "https://api.anthropic.com/v1",
+      protocol: "anthropic",
+      authHeader: "x-api-key",
+    });
+    expect(resolveProviderConfig({ provider: "openrouter" }).baseUrl).toBe(
+      "https://openrouter.ai/api/v1",
+    );
+    expect(resolveProviderConfig({ provider: "opencode" }).baseUrl).toBe(
+      "https://opencode.ai/zen/v1",
+    );
+    expect(resolveProviderConfig({ provider: "minimax" }).baseUrl).toBe(
+      "https://api.minimax.io/v1",
+    );
+    expect(resolveProviderConfig({ provider: "kimi" }).baseUrl).toBe(
+      "https://api.moonshot.ai/v1",
+    );
+    expect(resolveProviderConfig({ provider: "deepseek" }).baseUrl).toBe(
+      "https://api.deepseek.com/v1",
+    );
+    expect(
+      resolveProviderConfig({
+        provider: "custom",
+        baseUrl: "https://my-llm.example.com/v1/",
+        model: "my-coder-1",
+      }),
+    ).toMatchObject({
+      provider: "custom",
+      baseUrl: "https://my-llm.example.com/v1",
+      protocol: "openai",
+      model: "my-coder-1",
+    });
+  });
+
+  test("pro_tools_edit_file_grep_search_sliced_read_and_repo_context_discovery", async () => {
+    const worktree = mkdtempSync(join(tmpdir(), "zzzzops-pro-tools-"));
+    tempDirs.push(worktree);
+
+    writeFileSync(join(worktree, "AGENTS.md"), "# Rules\nAlways use strict mode.\n");
+    mkdirSync(join(worktree, ".agents", "skills", "clean-code"), { recursive: true });
+    writeFileSync(
+      join(worktree, ".agents", "skills", "clean-code", "SKILL.md"),
+      "---\nname: clean-code\ndescription: Keep functions small and tested\n---\n# Clean Code\n",
+    );
+    writeFileSync(
+      join(worktree, "package.json"),
+      JSON.stringify({ name: "demo", scripts: { test: "bun test" } }),
+    );
+    mkdirSync(join(worktree, "src"), { recursive: true });
+    writeFileSync(join(worktree, "src", "app.ts"), "line1\nconst greeting = 'old';\nline3\n");
+
+    const ctx = discoverRepoContext(worktree);
+    expect(ctx).toContain("AGENTS.md");
+    expect(ctx).toContain("Always use strict mode.");
+    expect(ctx).toContain("clean-code");
+    expect(ctx).toContain(".agents/skills/clean-code/SKILL.md");
+    expect(ctx).toContain("test: bun test");
+
+    const grepRes = await executeTool("grep_search", { pattern: "greeting" }, worktree);
+    expect(grepRes.output).toContain("src/app.ts:2: const greeting = 'old';");
+
+    const readRes = await executeTool(
+      "read_file",
+      { path: "src/app.ts", start_line: 2, end_line: 2 },
+      worktree,
+    );
+    expect(readRes.output).toContain("2: const greeting = 'old';");
+
+    const editRes = await executeTool(
+      "edit_file",
+      {
+        path: "src/app.ts",
+        target: "const greeting = 'old';",
+        replacement: "const greeting = 'new';",
+      },
+      worktree,
+    );
+    expect(editRes.output).toContain("Edited src/app.ts (1 replacement)");
+    expect(readFileSync(join(worktree, "src", "app.ts"), "utf8")).toContain(
+      "const greeting = 'new';",
+    );
+  });
+
+  test("nvp_agent_executes_anthropic_messages_tool_use_loop", async () => {
+    let callCount = 0;
+    let seenSystem = "";
+    const upstream = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(req) {
+        callCount += 1;
+        const body = (await req.json()) as { system?: string };
+        seenSystem = body.system || "";
+        if (callCount === 1) {
+          return Response.json({
+            id: "msg_1",
+            content: [
+              {
+                type: "tool_use",
+                id: "toolu_1",
+                name: "write_file",
+                input: { path: "hello.txt", content: "from claude\n" },
+              },
+            ],
+            usage: { input_tokens: 50, output_tokens: 20 },
+          });
+        }
+        return Response.json({
+          id: "msg_2",
+          content: [
+            {
+              type: "tool_use",
+              id: "toolu_2",
+              name: "finish",
+              input: {
+                summary: "Wrote hello.txt via Anthropic Messages API",
+                files_changed: ["hello.txt"],
+              },
+            },
+          ],
+          usage: { input_tokens: 60, output_tokens: 25 },
+        });
+      },
+    });
+    activeServers.push(upstream);
+
+    const worktree = mkdtempSync(join(tmpdir(), "zzzzops-anthropic-loop-"));
+    tempDirs.push(worktree);
+
+    const proc = Bun.spawn(["bun", "run", join(import.meta.dir, "nvp-agent.ts")], {
+      cwd: worktree,
+      env: {
+        PATH: process.env.PATH || "/usr/local/bin:/usr/bin:/bin",
+        HOME: worktree,
+        ZZZOPS_AI_PROVIDER: "anthropic",
+        ZZZOPS_AI_BASE_URL: `http://127.0.0.1:${upstream.port}/v1`,
+        ZZZOPS_WORKTREE: worktree,
+      },
+      stdin: new Response(JSON.stringify({ goal: 9, node: "implement", prompt: "Create hello.txt" })).body!,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+
+    expect(exitCode).toBe(0);
+    expect(stderr).toBe("");
+    expect(seenSystem).toContain("edit_file");
+    expect(readFileSync(join(worktree, "hello.txt"), "utf8")).toBe("from claude\n");
+    const parsed = JSON.parse(stdout);
+    expect(parsed.summary).toBe("Wrote hello.txt via Anthropic Messages API");
+    expect(parsed.metrics.provider).toBe("anthropic");
+    expect(parsed.metrics.prompt_tokens).toBe(110);
+    expect(parsed.metrics.completion_tokens).toBe(45);
   });
 });

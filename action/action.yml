@@ -5,9 +5,42 @@ branding:
   color: "orange"
 
 inputs:
+  api-key:
+    description: "AI provider API key (works with nvidia, openai/codex, anthropic/claude, openrouter, opencode, minimax, kimi, deepseek, gemini, groq, together, xai, or custom)"
+    required: false
+    default: ""
   nvidia-api-key:
-    description: "NVIDIA NIM API key (if empty, posts a setup comment and exits 0)"
-    required: true
+    description: "NVIDIA NIM API key (legacy alias for api-key when provider is nvidia)"
+    required: false
+    default: ""
+  provider:
+    description: "AI provider preset: nvidia (default), openai, codex, anthropic, claude, openrouter, opencode, minimax, kimi, deepseek, gemini, groq, together, xai, or custom"
+    required: false
+    default: "nvidia"
+  model:
+    description: "Model override for the selected provider (optional; defaults to provider preset)"
+    required: false
+    default: ""
+  fallback-model:
+    description: "Fallback model override on retryable failures (optional)"
+    required: false
+    default: ""
+  api-base-url:
+    description: "Custom OpenAI-compatible or Anthropic-compatible API base URL (optional)"
+    required: false
+    default: ""
+  api-protocol:
+    description: "Wire protocol override: openai or anthropic (optional; inferred from provider)"
+    required: false
+    default: ""
+  max-turns:
+    description: "Maximum agent tool turns per workflow node"
+    required: false
+    default: "40"
+  bootstrap-deps:
+    description: "Auto-install repository dependencies (bun/npm/pnpm) before running zzzzops when lockfiles are present"
+    required: false
+    default: "true"
   github-token:
     description: "GitHub token (optional; exchanges Actions OIDC token with app-url when omitted)"
     required: false
@@ -164,11 +197,31 @@ runs:
         echo "::add-mask::${TOKEN}"
         echo "token=${TOKEN}" >> "${GITHUB_OUTPUT}"
 
-    - name: Start NVIDIA key proxy
+    - name: Bootstrap project dependencies
+      if: inputs.bootstrap-deps == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [ -f "package.json" ] && [ ! -d "node_modules" ]; then
+          if [ -f "bun.lock" ] || [ -f "bun.lockb" ]; then
+            bun install --frozen-lockfile || bun install || true
+          elif [ -f "pnpm-lock.yaml" ] && command -v pnpm >/dev/null 2>&1; then
+            pnpm install --frozen-lockfile || pnpm install || true
+          elif [ -f "package-lock.json" ]; then
+            npm ci || npm install || true
+          else
+            bun install || npm install || true
+          fi
+        fi
+
+    - name: Start AI key proxy
       id: proxy
       shell: bash
       env:
-        NVIDIA_API_KEY: ${{ inputs.nvidia-api-key }}
+        ZZZOPS_API_KEY: ${{ inputs.api-key || inputs.nvidia-api-key }}
+        ZZZOPS_AI_PROVIDER: ${{ inputs.provider }}
+        ZZZOPS_AI_PROTOCOL: ${{ inputs.api-protocol }}
+        ZZZOPS_AI_UPSTREAM_BASE_URL: ${{ inputs.api-base-url }}
         ACTION_PATH: ${{ github.action_path }}
       run: |
         set -euo pipefail
@@ -177,7 +230,7 @@ runs:
         LOG_FILE="${RUNNER_TEMP}/zzzzops-proxy.log"
         rm -f "${PORT_FILE}" "${PID_FILE}"
 
-        if [ -z "${NVIDIA_API_KEY}" ]; then
+        if [ -z "${ZZZOPS_API_KEY}" ]; then
           echo "key_present=0" >> "${GITHUB_OUTPUT}"
           echo "base_url=" >> "${GITHUB_OUTPUT}"
           exit 0
@@ -193,7 +246,7 @@ runs:
           fi
           if ! kill -0 "${PROXY_PID}" 2>/dev/null; then
             cat "${LOG_FILE}" >&2 || true
-            echo "::error::NVIDIA key proxy exited prematurely"
+            echo "::error::AI key proxy exited prematurely"
             exit 1
           fi
           sleep 0.1
@@ -202,7 +255,7 @@ runs:
         if [ ! -s "${PORT_FILE}" ]; then
           kill "${PROXY_PID}" 2>/dev/null || true
           cat "${LOG_FILE}" >&2 || true
-          echo "::error::Timed out waiting for NVIDIA key proxy port file"
+          echo "::error::Timed out waiting for AI key proxy port file"
           exit 1
         fi
 
@@ -215,6 +268,12 @@ runs:
       env:
         ZZZOPS_SANDBOX_USER: zzzzops-sandbox
         NVIDIA_BASE_URL: ${{ steps.proxy.outputs.base_url }}
+        ZZZOPS_AI_BASE_URL: ${{ steps.proxy.outputs.base_url }}
+        ZZZOPS_AI_PROVIDER: ${{ inputs.provider }}
+        ZZZOPS_AI_PROTOCOL: ${{ inputs.api-protocol }}
+        ZZZOPS_AI_MODEL: ${{ inputs.model }}
+        ZZZOPS_AI_FALLBACK_MODEL: ${{ inputs.fallback-model }}
+        NVIDIA_PARALLEL_MAX_TURNS: ${{ inputs.max-turns }}
         ZZZOPS_NVIDIA_PARALLEL_SCRIPT: ${{ github.action_path }}/agent/nvp-agent.ts
         ZZZOPS_KEY_PRESENT: ${{ steps.proxy.outputs.key_present }}
         GH_TOKEN: ${{ steps.auth.outputs.token }}

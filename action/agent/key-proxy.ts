@@ -1,14 +1,21 @@
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import {
+  type ApiProtocol,
+  PROVIDER_PRESETS,
+  resolveProviderConfig,
+} from "./providers.ts";
 
-export const DEFAULT_UPSTREAM_BASE_URL = "https://integrate.api.nvidia.com/v1";
+export const DEFAULT_UPSTREAM_BASE_URL = PROVIDER_PRESETS.nvidia.baseUrl;
 const DEFAULT_MAX_RETRIES = 5;
 const DEFAULT_BASE_DELAY_MS = 1000;
 const DEFAULT_MAX_DELAY_MS = 30_000;
 
 export interface KeyProxyOptions {
   apiKey?: string;
+  provider?: string;
+  protocol?: ApiProtocol;
   upstreamBaseUrl?: string;
   port?: number;
   portFile?: string;
@@ -22,6 +29,7 @@ export interface KeyProxyOptions {
 export interface KeyProxyHandle {
   port: number;
   baseUrl: string;
+  protocol: ApiProtocol;
   stop: () => void;
 }
 
@@ -37,25 +45,37 @@ function writePortFileAtomic(portFile: string, port: number): void {
 }
 
 /**
- * Starts a localhost-only proxy that injects the NVIDIA API key into
- * `POST /v1/chat/completions` requests and deletes `NVIDIA_API_KEY` from `process.env`.
+ * Starts a localhost-only proxy that injects the configured provider's API key
+ * into `POST /v1/chat/completions` (OpenAI-compatible) or `POST /v1/messages`
+ * (Anthropic-compatible) requests, and immediately deletes API key env vars
+ * from `process.env`.
  */
 export function createKeyProxy(options: KeyProxyOptions = {}): KeyProxyHandle {
-  const apiKey = (options.apiKey ?? process.env.NVIDIA_API_KEY ?? "").trim();
+  const apiKey = (
+    options.apiKey ??
+    process.env.ZZZOPS_API_KEY ??
+    process.env.NVIDIA_API_KEY ??
+    ""
+  ).trim();
+  delete process.env.ZZZOPS_API_KEY;
   delete process.env.NVIDIA_API_KEY;
 
   if (!apiKey) {
-    throw new Error("NVIDIA_API_KEY is required to start key-proxy");
+    throw new Error("ZZZOPS_API_KEY or NVIDIA_API_KEY is required to start key-proxy");
   }
 
-  const upstreamBase = (
-    options.upstreamBaseUrl ??
-    process.env.NVIDIA_UPSTREAM_BASE_URL ??
-    DEFAULT_UPSTREAM_BASE_URL
-  )
-    .trim()
-    .replace(/\/+$/, "");
-  const targetUrl = `${upstreamBase}/chat/completions`;
+  const cfg = resolveProviderConfig({
+    provider: options.provider,
+    baseUrl: options.upstreamBaseUrl,
+    protocol: options.protocol,
+  });
+
+  const allowedPath =
+    cfg.protocol === "anthropic" ? "/v1/messages" : "/v1/chat/completions";
+  const upstreamEndpoint =
+    cfg.protocol === "anthropic"
+      ? `${cfg.baseUrl}/messages`
+      : `${cfg.baseUrl}/chat/completions`;
 
   const maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
   const baseDelayMs = options.baseDelayMs ?? DEFAULT_BASE_DELAY_MS;
@@ -68,21 +88,28 @@ export function createKeyProxy(options: KeyProxyOptions = {}): KeyProxyHandle {
     port: options.port ?? 0,
     async fetch(req) {
       const url = new URL(req.url);
-      if (req.method !== "POST" || url.pathname !== "/v1/chat/completions") {
+      if (req.method !== "POST" || url.pathname !== allowedPath) {
         return new Response("Forbidden", { status: 403 });
       }
 
       const bodyBytes = new Uint8Array(await req.arrayBuffer());
       const contentType = req.headers.get("content-type") || "application/json";
 
+      const headers: Record<string, string> = {
+        "Content-Type": contentType,
+        ...cfg.extraHeaders,
+      };
+      if (cfg.authHeader === "x-api-key") {
+        headers["x-api-key"] = apiKey;
+      } else {
+        headers.Authorization = `Bearer ${apiKey}`;
+      }
+
       for (let attempt = 0; attempt <= maxRetries; attempt++) {
         try {
-          const upstreamRes = await fetch(targetUrl, {
+          const upstreamRes = await fetch(upstreamEndpoint, {
             method: "POST",
-            headers: {
-              "Content-Type": contentType,
-              Authorization: `Bearer ${apiKey}`,
-            },
+            headers,
             body: bodyBytes,
             signal: req.signal,
           });
@@ -140,6 +167,7 @@ export function createKeyProxy(options: KeyProxyOptions = {}): KeyProxyHandle {
   return {
     port,
     baseUrl: `http://127.0.0.1:${port}`,
+    protocol: cfg.protocol,
     stop: () => server.stop(true),
   };
 }

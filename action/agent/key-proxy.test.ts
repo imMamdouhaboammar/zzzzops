@@ -345,4 +345,51 @@ describe("key-proxy", () => {
     expect(json.id).toBe("chatcmpl-gzip");
     expect(json.choices[0].message.content).toBe("decompressed ok");
   });
+
+  test("anthropic_provider_forwards_messages_with_x_api_key_and_rejects_chat_completions", async () => {
+    let seenApiKey: string | null = null;
+    let seenVersion: string | null = null;
+    let seenPath = "";
+
+    const upstream = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(req) {
+        seenPath = new URL(req.url).pathname;
+        seenApiKey = req.headers.get("x-api-key");
+        seenVersion = req.headers.get("anthropic-version");
+        return Response.json({
+          id: "msg_123",
+          content: [{ type: "text", text: "hello from claude" }],
+          usage: { input_tokens: 10, output_tokens: 5 },
+        });
+      },
+    });
+    activeServers.push(upstream);
+
+    const proxy = createKeyProxy({
+      apiKey: "sk-ant-test-key",
+      provider: "claude",
+      upstreamBaseUrl: `http://127.0.0.1:${upstream.port}/v1`,
+    });
+    activeProxies.push(proxy);
+    expect(proxy.protocol).toBe("anthropic");
+
+    const forbidden = await fetch(`${proxy.baseUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(forbidden.status).toBe(403);
+
+    const ok = await fetch(`${proxy.baseUrl}/v1/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "claude-sonnet-4-5", messages: [] }),
+    });
+    expect(ok.status).toBe(200);
+    expect(seenPath).toBe("/v1/messages");
+    expect(seenApiKey).toBe("sk-ant-test-key");
+    expect(seenVersion).toBe("2023-06-01");
+  });
 });

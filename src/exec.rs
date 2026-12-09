@@ -27,7 +27,10 @@ pub const SCRUBBED_ENV: &[&str] = &[
 ];
 
 fn is_scrubbed_env(name: &str) -> bool {
-    SCRUBBED_ENV.contains(&name) || name.starts_with("INPUT_") || name.starts_with("ACTIONS_")
+    SCRUBBED_ENV.contains(&name)
+        || name.starts_with("INPUT_")
+        || name.starts_with("ACTIONS_")
+        || name.ends_with("_API_KEY")
 }
 
 fn is_sandbox_allowlisted_env(name: &str) -> bool {
