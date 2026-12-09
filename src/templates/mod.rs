@@ -104,6 +104,10 @@ pub const DEFAULT_TEMPLATES: &[TemplateFile] = &[
         content: include_str!("../../templates/default/prompts/lens_truth.md"),
     },
     TemplateFile {
+        rel_path: "prompts/pr_repair.md",
+        content: include_str!("../../templates/default/prompts/pr_repair.md"),
+    },
+    TemplateFile {
         rel_path: "prompts/review.md",
         content: include_str!("../../templates/default/prompts/review.md"),
     },
@@ -130,8 +134,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn embedded_templates_include_policy_workflow_and_25_prompts() {
-        assert_eq!(DEFAULT_TEMPLATES.len(), 28);
+    fn embedded_templates_include_policy_workflow_and_26_prompts() {
+        assert_eq!(DEFAULT_TEMPLATES.len(), 29);
         assert!(DEFAULT_TEMPLATES
             .iter()
             .any(|t| t.rel_path == "POLICY.json"));

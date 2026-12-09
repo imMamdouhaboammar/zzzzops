@@ -1,0 +1,19 @@
+{
+  "action": "created",
+  "issue": {
+    "number": 12,
+    "title": "Add hello endpoint",
+    "labels": []
+  },
+  "comment": {
+    "id": 500,
+    "body": "/zzzzops retry"
+  },
+  "repository": {
+    "full_name": "owner/repo"
+  },
+  "sender": {
+    "login": "alice",
+    "type": "User"
+  }
+}

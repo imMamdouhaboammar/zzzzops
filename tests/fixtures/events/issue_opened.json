@@ -1,0 +1,22 @@
+{
+  "action": "opened",
+  "issue": {
+    "number": 12,
+    "title": "Add hello endpoint",
+    "body": "Please implement /hello returning world.",
+    "html_url": "https://github.com/owner/repo/issues/12",
+    "labels": [],
+    "user": {
+      "login": "alice",
+      "type": "User"
+    }
+  },
+  "repository": {
+    "full_name": "owner/repo",
+    "html_url": "https://github.com/owner/repo"
+  },
+  "sender": {
+    "login": "alice",
+    "type": "User"
+  }
+}

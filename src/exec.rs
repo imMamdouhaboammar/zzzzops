@@ -1,6 +1,7 @@
 //! Bounded subprocess execution with hard wall-clock timeouts, process-group cleanup, and stream caps.
 
 use crate::error::{ErrorCode, Refused, Result};
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -10,6 +11,39 @@ use std::time::{Duration, Instant};
 
 pub const DEFAULT_MAX_STDOUT_BYTES: usize = 8 * 1024 * 1024;
 pub const DEFAULT_MAX_STDERR_BYTES: usize = 64 * 1024;
+
+/// Environment variables scrubbed from every untrusted child spawned via `run_bounded_*`.
+/// Any variable with prefix `INPUT_` or `ACTIONS_` is also scrubbed.
+pub const SCRUBBED_ENV: &[&str] = &[
+    "NVIDIA_API_KEY",
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "ZZZOPS_APP_TOKEN",
+    "ACTIONS_RUNTIME_TOKEN",
+    "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
+    "ACTIONS_ID_TOKEN_REQUEST_URL",
+    "ACTIONS_CACHE_URL",
+    "ACTIONS_RESULTS_URL",
+];
+
+fn is_scrubbed_env(name: &str) -> bool {
+    SCRUBBED_ENV.contains(&name) || name.starts_with("INPUT_") || name.starts_with("ACTIONS_")
+}
+
+fn is_sandbox_allowlisted_env(name: &str) -> bool {
+    name != "ZZZOPS_SANDBOX_USER"
+        && !is_scrubbed_env(name)
+        && (name.starts_with("ZZZOPS_")
+            || name == "NVIDIA_BASE_URL"
+            || name.starts_with("NVIDIA_PARALLEL_"))
+}
+
+pub(crate) fn sandbox_user() -> Option<String> {
+    std::env::var("ZZZOPS_SANDBOX_USER")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
 
 #[derive(Debug, Clone)]
 pub struct BoundedExecOpts {
@@ -53,9 +87,71 @@ pub fn run_bounded_command(
     args: &[&str],
     opts: &BoundedExecOpts,
 ) -> Result<BoundedExecResult> {
-    let mut cmd = Command::new(program);
+    let sandbox_user = sandbox_user();
+
+    let mut cmd = if let Some(ref user) = sandbox_user {
+        let mut path_val = std::env::var("PATH")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "/usr/local/bin:/usr/bin:/bin".to_string());
+        let mut home_val = format!("/home/{user}");
+        let mut lang_val = "C.UTF-8".to_string();
+
+        let mut allowlisted = BTreeMap::<String, String>::new();
+        for (k, v) in std::env::vars() {
+            if is_sandbox_allowlisted_env(&k) {
+                allowlisted.insert(k, v);
+            }
+        }
+        for (k, v) in &opts.env {
+            if k == "PATH" {
+                path_val = v.clone();
+            } else if k == "HOME" {
+                home_val = v.clone();
+            } else if k == "LANG" {
+                lang_val = v.clone();
+            } else if is_sandbox_allowlisted_env(k) {
+                allowlisted.insert(k.clone(), v.clone());
+            }
+        }
+
+        let mut c = Command::new("sudo");
+        c.args([
+            "-n",
+            "-u",
+            user.as_str(),
+            "env",
+            "-i",
+            &format!("PATH={path_val}"),
+            &format!("HOME={home_val}"),
+            &format!("LANG={lang_val}"),
+        ]);
+        for (k, v) in allowlisted {
+            c.arg(format!("{k}={v}"));
+        }
+        c.arg(program).args(args);
+        c
+    } else {
+        let mut c = Command::new(program);
+        c.args(args);
+        for (k, v) in &opts.env {
+            if !is_scrubbed_env(k) {
+                c.env(k, v);
+            }
+        }
+        c
+    };
+
+    for &name in SCRUBBED_ENV {
+        cmd.env_remove(name);
+    }
+    for (k, _) in std::env::vars() {
+        if is_scrubbed_env(&k) {
+            cmd.env_remove(&k);
+        }
+    }
+
     cmd.current_dir(&opts.cwd)
-        .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
@@ -63,9 +159,6 @@ pub fn run_bounded_command(
         cmd.stdin(Stdio::piped());
     } else {
         cmd.stdin(Stdio::null());
-    }
-    for (k, v) in &opts.env {
-        cmd.env(k, v);
     }
 
     #[cfg(unix)]
@@ -180,7 +273,7 @@ pub fn run_bounded_command(
     })
 }
 
-/// Runs a shell command (`sh -lc` on Unix, `cmd /C` on Windows) with bounded execution limits.
+/// Runs a shell command (`sh -lc` on Unix, `sh -c` when `ZZZOPS_SANDBOX_USER` is set, `cmd /C` on Windows) with bounded execution limits.
 pub fn run_bounded_shell(command: &str, opts: &BoundedExecOpts) -> Result<BoundedExecResult> {
     #[cfg(windows)]
     {
@@ -188,7 +281,12 @@ pub fn run_bounded_shell(command: &str, opts: &BoundedExecOpts) -> Result<Bounde
     }
     #[cfg(not(windows))]
     {
-        run_bounded_command("sh", &["-lc", command], opts)
+        let flag = if sandbox_user().is_some() {
+            "-c"
+        } else {
+            "-lc"
+        };
+        run_bounded_command("sh", &[flag, command], opts)
     }
 }
 

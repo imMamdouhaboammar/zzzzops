@@ -1,0 +1,20 @@
+{
+  "action": "opened",
+  "issue": {
+    "number": 15,
+    "title": "Skip me",
+    "body": "Do not run zzzzops",
+    "labels": [
+      {
+        "name": "zzzzops:skip"
+      }
+    ]
+  },
+  "repository": {
+    "full_name": "owner/repo"
+  },
+  "sender": {
+    "login": "alice",
+    "type": "User"
+  }
+}

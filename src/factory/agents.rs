@@ -11,8 +11,38 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use tempfile::TempDir;
 
-const DEFAULT_NVIDIA_PARALLEL_MODEL: &str = "moonshotai/kimi-k3.1-pro";
+pub const DEFAULT_NVIDIA_PARALLEL_MODEL: &str = "nvidia/nemotron-3.5-super-vl-120b-a12b";
+pub const ULTRA_NVIDIA_PARALLEL_MODEL: &str = "nvidia/nemotron-3-ultra-550b-a55b";
 const DEFAULT_NVIDIA_PARALLEL_MAX_TOKENS: u64 = 8192;
+
+pub fn select_nvidia_model_for_card(card: &Value) -> &'static str {
+    match card["capability"].as_str() {
+        Some("architectural" | "reasoning") => ULTRA_NVIDIA_PARALLEL_MODEL,
+        _ => DEFAULT_NVIDIA_PARALLEL_MODEL,
+    }
+}
+
+fn resolve_nvidia_parallel_model_with_env(
+    adapter: &AgentAdapter,
+    card: &Value,
+    env_model: Option<String>,
+) -> String {
+    adapter
+        .env
+        .get("NVIDIA_PARALLEL_MODEL")
+        .cloned()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| env_model.filter(|s| !s.trim().is_empty()))
+        .unwrap_or_else(|| select_nvidia_model_for_card(card).to_string())
+}
+
+fn resolve_nvidia_parallel_model(adapter: &AgentAdapter, card: &Value) -> String {
+    resolve_nvidia_parallel_model_with_env(
+        adapter,
+        card,
+        std::env::var("NVIDIA_PARALLEL_MODEL").ok(),
+    )
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -262,6 +292,10 @@ pub fn execute_adapter(
             format!("failed writing task card: {e}"),
         )
     })?;
+    #[cfg(unix)]
+    if crate::exec::sandbox_user().is_some() {
+        apply_sandbox_stage_permissions(stage.path(), &card_path)?;
+    }
 
     let mut env_pairs: Vec<(String, String)> = adapter
         .env
@@ -298,6 +332,10 @@ pub fn execute_adapter(
         card["holder"].as_str().unwrap_or("").to_string(),
     ));
     env_pairs.push(("ZZZOPS_WORKTREE".into(), worktree.to_string_lossy().into()));
+
+    let selected_model = resolve_nvidia_parallel_model(adapter, card);
+    env_pairs.retain(|(k, _)| k != "NVIDIA_PARALLEL_MODEL");
+    env_pairs.push(("NVIDIA_PARALLEL_MODEL".into(), selected_model));
 
     let opts = BoundedExecOpts {
         cwd: worktree.to_path_buf(),
@@ -518,13 +556,7 @@ fn execute_nvidia_parallel_adapter(
         card["node"].as_str().unwrap_or("node"),
         card["attempt"].as_u64().unwrap_or(1)
     );
-    let model = adapter
-        .env
-        .get("NVIDIA_PARALLEL_MODEL")
-        .cloned()
-        .or_else(|| std::env::var("NVIDIA_PARALLEL_MODEL").ok())
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| DEFAULT_NVIDIA_PARALLEL_MODEL.to_string());
+    let model = resolve_nvidia_parallel_model(adapter, card);
     let fallback_model = adapter
         .env
         .get("NVIDIA_PARALLEL_FALLBACK_MODEL")
@@ -779,6 +811,24 @@ fn execute_openreview_adapter(
     })
 }
 
+#[cfg(unix)]
+fn apply_sandbox_stage_permissions(stage_dir: &Path, card_path: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(stage_dir, std::fs::Permissions::from_mode(0o777)).map_err(|e| {
+        Refused::new(
+            ErrorCode::Environment,
+            format!("failed setting sandbox staging dir permissions: {e}"),
+        )
+    })?;
+    std::fs::set_permissions(card_path, std::fs::Permissions::from_mode(0o644)).map_err(|e| {
+        Refused::new(
+            ErrorCode::Environment,
+            format!("failed setting sandbox card permissions: {e}"),
+        )
+    })?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -857,5 +907,67 @@ console.log(JSON.stringify({
         let out = exec.output_json.expect("output json");
         assert_eq!(out["result"], "verified");
         assert_eq!(out["maxTokens"], 8192);
+    }
+
+    #[test]
+    fn resolve_nvidia_parallel_model_ignores_blank_adapter_override() {
+        let mut adapter = builtin_adapters().remove("nvidia-parallel").unwrap();
+        adapter
+            .env
+            .insert("NVIDIA_PARALLEL_MODEL".into(), "   ".into());
+
+        let arch_card = json!({"capability": "architectural"});
+        let impl_card = json!({"capability": "implementation"});
+
+        assert_eq!(
+            resolve_nvidia_parallel_model_with_env(&adapter, &arch_card, None),
+            ULTRA_NVIDIA_PARALLEL_MODEL
+        );
+        assert_eq!(
+            resolve_nvidia_parallel_model_with_env(&adapter, &impl_card, Some("  ".into())),
+            DEFAULT_NVIDIA_PARALLEL_MODEL
+        );
+        assert_eq!(
+            resolve_nvidia_parallel_model_with_env(
+                &adapter,
+                &impl_card,
+                Some("custom/model-from-env".into())
+            ),
+            "custom/model-from-env"
+        );
+
+        adapter.env.insert(
+            "NVIDIA_PARALLEL_MODEL".into(),
+            "custom/adapter-model".into(),
+        );
+        assert_eq!(
+            resolve_nvidia_parallel_model_with_env(
+                &adapter,
+                &impl_card,
+                Some("custom/model-from-env".into())
+            ),
+            "custom/adapter-model"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sandbox_stage_permissions_allow_sandbox_user_rw() {
+        use std::os::unix::fs::PermissionsExt;
+        let stage = TempDir::new().unwrap();
+        let card_path = stage.path().join("card.json");
+        std::fs::write(&card_path, b"{}").unwrap();
+        std::fs::set_permissions(&card_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        apply_sandbox_stage_permissions(stage.path(), &card_path).unwrap();
+
+        let dir_mode = std::fs::metadata(stage.path())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        let card_mode = std::fs::metadata(&card_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(dir_mode, 0o777);
+        assert_eq!(card_mode, 0o644);
     }
 }

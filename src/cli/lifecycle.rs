@@ -18,7 +18,7 @@ use crate::git::worktree::{
     changed_code_paths, code_tree_without_reviews, compute_change_id, ensure_worktree,
     verify_preserved_test_scope, worktree_path,
 };
-use crate::ops::{run_op, OpContext};
+use crate::ops::{goal_base_commit, run_op, OpContext};
 use crate::release_id::ReleaseId;
 use crate::schema::goal::{validate_blocked_file, validate_new_file, validate_submit_output};
 use crate::schema::{holder_re, REVIEW_PATH};
@@ -161,13 +161,24 @@ pub fn run_new(g: &GlobalOpts, args: NewArgs) -> Result<Value> {
         }
     }
 
+    let graph_name = spec
+        .get("graph")
+        .and_then(Value::as_str)
+        .unwrap_or("default");
+    if !graphs.contains_key(graph_name) {
+        return Err(Refused::new(
+            ErrorCode::Validation,
+            format!("unknown graph '{graph_name}'"),
+        ));
+    }
+
     let schema_ver = if spec.get("flow").is_some() { 2 } else { 1 };
     let doc = json!({
         "schema": schema_ver,
         "id": next_id,
         "title": spec["title"],
         "spec": spec["spec"],
-        "graph": "default",
+        "graph": graph_name,
         "state": "open",
         "priority": spec.get("priority").and_then(Value::as_i64).unwrap_or(0),
         "release": rel,
@@ -178,7 +189,6 @@ pub fn run_new(g: &GlobalOpts, args: NewArgs) -> Result<Value> {
         "records": {},
         "created_at": iso(read_now()?),
     });
-    let _ = graphs;
 
     let tip = write_goal_cas(
         &git,
@@ -501,6 +511,7 @@ pub fn run_submit(g: &GlobalOpts, args: SubmitArgs) -> Result<Value> {
             .cloned()
             .unwrap_or_default();
         check_responses(&resp_map, &ev.live_corrections)?;
+        resolve_upstream_fixed_findings(graph, &args.node, &resp_map, &mut next_doc);
     }
     if let Some(verdicts) = out_val.get("verdicts").and_then(Value::as_object) {
         let cands = collect_filter_candidates(&doc, graph, &args.node);
@@ -684,6 +695,53 @@ fn ensure_records_obj(doc: &mut Value) -> &mut Map<String, Value> {
     doc["records"].as_object_mut().expect("records is object")
 }
 
+fn resolve_upstream_fixed_findings(
+    graph: &crate::schema::workflow::Graph,
+    node: &str,
+    resp_map: &Map<String, Value>,
+    next_doc: &mut Value,
+) {
+    let Some(node_pos) = graph.order.iter().position(|n| n == node) else {
+        return;
+    };
+    let fixed_ids: BTreeSet<&str> = resp_map
+        .iter()
+        .filter_map(|(fid, val)| {
+            val.as_str()
+                .filter(|s| s.starts_with("fixed: "))
+                .map(|_| fid.as_str())
+        })
+        .collect();
+    if fixed_ids.is_empty() {
+        return;
+    }
+    let Some(records) = next_doc.get_mut("records").and_then(Value::as_object_mut) else {
+        return;
+    };
+    for (pos, carrier) in graph.order.iter().enumerate() {
+        if pos >= node_pos && graph.is_review(carrier) {
+            continue;
+        }
+        let Some(findings) = records
+            .get_mut(carrier)
+            .and_then(|rec| rec.get_mut("findings"))
+            .and_then(Value::as_array_mut)
+        else {
+            continue;
+        };
+        for f in findings.iter_mut() {
+            let is_open = f.get("status").and_then(Value::as_str) == Some("open");
+            let is_fixed = f
+                .get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|fid| fixed_ids.contains(fid));
+            if is_open && is_fixed {
+                f["status"] = Value::String("resolved".into());
+            }
+        }
+    }
+}
+
 fn fill_implicit_checkpoints(
     git: &crate::git::runner::Git,
     state: &RepoState,
@@ -698,13 +756,7 @@ fn fill_implicit_checkpoints(
     let Some(obj) = out_val.as_object_mut() else {
         return Ok(());
     };
-    let base_commit = doc
-        .get("records")
-        .and_then(|r| r.get("base"))
-        .and_then(|b| b.get("output"))
-        .and_then(|o| o.get("base_commit"))
-        .and_then(Value::as_str)
-        .unwrap_or(&state.integration_tip);
+    let base_commit = goal_base_commit(doc, &state.integration_tip);
 
     for (name, typ) in out_types {
         if typ != "checkpoint" {

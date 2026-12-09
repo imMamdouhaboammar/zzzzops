@@ -2,6 +2,7 @@
 
 pub mod canon;
 pub mod capabilities;
+pub mod ci;
 pub mod cli;
 pub mod engine;
 pub mod error;

@@ -348,7 +348,7 @@ fn dispatch_tool_call(global: &GlobalOpts, params: &Value) -> Result<Value> {
             let goal = req_str(&args, "goal")?;
             let node = args.get("node").and_then(Value::as_str).map(String::from);
             match run_show(&opts, ShowArgs { goal, node })? {
-                CliOutput::Json(v) => v,
+                CliOutput::Json(v) | CliOutput::JsonExit(v, _) => v,
                 CliOutput::Text(t) => json!({"text": t}),
                 CliOutput::Silent => json!({}),
             }

@@ -1,0 +1,32 @@
+{
+  "action": "synchronize",
+  "number": 14,
+  "pull_request": {
+    "number": 14,
+    "title": "feat(g1): automated PR",
+    "body": "ZzzOps goal G1.",
+    "html_url": "https://github.com/owner/repo/pull/14",
+    "labels": [],
+    "head": {
+      "ref": "zzzops/pr/g1",
+      "sha": "1111111111111111111111111111111111111111",
+      "repo": {
+        "full_name": "owner/repo",
+        "fork": false
+      }
+    },
+    "base": {
+      "ref": "main",
+      "repo": {
+        "full_name": "owner/repo"
+      }
+    }
+  },
+  "repository": {
+    "full_name": "owner/repo"
+  },
+  "sender": {
+    "login": "alice",
+    "type": "User"
+  }
+}

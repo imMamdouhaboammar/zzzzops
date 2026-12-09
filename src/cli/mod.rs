@@ -1,6 +1,7 @@
 //! CLI command definitions, global options, and shared dispatch helpers.
 
 pub mod bootstrap;
+pub mod ci;
 pub mod decisions;
 pub mod doctor;
 pub mod factory;
@@ -109,12 +110,15 @@ pub enum Command {
     Doctor(doctor::DoctorArgs),
     /// Integrate zzzzops MCP server and Agent Skill into Antigravity, Claude, Codex, Cursor, and OpenCode.
     Integrate(integrate::IntegrateArgs),
+    /// Drive a GitHub Actions event to a mergeable PR without merging.
+    CiRun(ci::CiRunArgs),
     /// Print engine version and capability summary.
     Version,
 }
 
 pub enum CliOutput {
     Json(Value),
+    JsonExit(Value, u8),
     Text(String),
     Silent,
 }
@@ -152,6 +156,7 @@ pub fn dispatch(cli: Cli) -> Result<CliOutput> {
         Command::Factory(args) => factory::run(g, args).map(CliOutput::Json),
         Command::Doctor(args) => doctor::run(g, args).map(CliOutput::Json),
         Command::Integrate(args) => integrate::run(g, args).map(CliOutput::Json),
+        Command::CiRun(args) => ci::run(g, args),
     }
 }
 

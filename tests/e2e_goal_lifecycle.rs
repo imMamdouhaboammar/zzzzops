@@ -46,6 +46,11 @@ fn setup_repo_with_fake_gh() -> (
     let fake_gh = tmp.path().join("fake-gh");
     let script = r#"#!/bin/sh
 if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
+  if echo "$*" | grep -q "mergeable"; then
+    HEAD_OID=$(git for-each-ref --format='%(objectname)' 'refs/heads/zzzops/pr/*' | head -n1)
+    echo "{\"mergeable\":\"MERGEABLE\",\"mergeStateStatus\":\"CLEAN\",\"headRefOid\":\"$HEAD_OID\",\"statusCheckRollup\":[]}"
+    exit 0
+  fi
   exit 1
 fi
 if [ "$1" = "pr" ] && [ "$2" = "create" ]; then
@@ -674,4 +679,91 @@ fn full_goal_lifecycle_from_new_through_review_filter_integrate_and_merge() {
     assert_eq!(rc, 0);
     assert_eq!(shown["document"]["state"], "closed");
     assert!(trace.exists(), "ZZZOPS_TRACE file should exist");
+}
+
+fn bootstrap_with_alt_graph(work: &Path, fake_gh: &Path, trace: &Path) {
+    let (rc, _) = zrun(work, fake_gh, trace, &["bootstrap", "--commit"]);
+    assert_eq!(rc, 0);
+    let path = work.join(".zzzops/workflow.json");
+    let mut wf: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let default = wf["graphs"]["default"].clone();
+    wf["graphs"]["alt"] = default;
+    std::fs::write(&path, serde_json::to_string_pretty(&wf).unwrap()).unwrap();
+    git(work, &["add", ".zzzops/workflow.json"]);
+    git(work, &["commit", "-m", "add alt graph"]);
+    git(work, &["push", "origin", "main"]);
+}
+
+fn new_goal(tmp: &Path, work: &Path, fake_gh: &Path, trace: &Path, extra: Value) -> (i32, Value) {
+    let mut spec = json!({"title": "Graph pick", "spec": "Pick a graph."});
+    for (k, v) in extra.as_object().unwrap() {
+        spec[k] = v.clone();
+    }
+    let file = tmp.join("goal-graph.json");
+    std::fs::write(&file, spec.to_string()).unwrap();
+    zrun(
+        work,
+        fake_gh,
+        trace,
+        &["new", "--file", file.to_str().unwrap()],
+    )
+}
+
+#[test]
+fn new_goal_with_graph_alt_records_graph() {
+    let (tmp, work, fake_gh, trace) = setup_repo_with_fake_gh();
+    bootstrap_with_alt_graph(&work, &fake_gh, &trace);
+    let (rc, created) = new_goal(tmp.path(), &work, &fake_gh, &trace, json!({"graph": "alt"}));
+    assert_eq!(rc, 0, "new failed: {created}");
+    let gid = created["goal"].as_u64().unwrap();
+    let (rc, shown) = zrun(
+        &work,
+        &fake_gh,
+        &trace,
+        &["show", &gid.to_string(), "--json"],
+    );
+    assert_eq!(rc, 0);
+    assert_eq!(shown["document"]["graph"], "alt");
+    let (rc, plain) = new_goal(
+        tmp.path(),
+        &work,
+        &fake_gh,
+        &trace,
+        json!({"title": "Plain"}),
+    );
+    assert_eq!(rc, 0, "{plain}");
+    let (_, shown) = zrun(
+        &work,
+        &fake_gh,
+        &trace,
+        &[
+            "show",
+            &plain["goal"].as_u64().unwrap().to_string(),
+            "--json",
+        ],
+    );
+    assert_eq!(shown["document"]["graph"], "default");
+}
+
+#[test]
+fn new_goal_with_unknown_graph_is_refused() {
+    let (tmp, work, fake_gh, trace) = setup_repo_with_fake_gh();
+    bootstrap_with_alt_graph(&work, &fake_gh, &trace);
+    let (rc, out) = new_goal(
+        tmp.path(),
+        &work,
+        &fake_gh,
+        &trace,
+        json!({"graph": "nope"}),
+    );
+    assert_ne!(rc, 0);
+    assert!(out.to_string().contains("unknown graph 'nope'"), "{out}");
+    let (rc, out) = new_goal(
+        tmp.path(),
+        &work,
+        &fake_gh,
+        &trace,
+        json!({"graph": "bad\nname"}),
+    );
+    assert_ne!(rc, 0, "{out}");
 }

@@ -1,9 +1,10 @@
 //! `git.integrate` operation: rebuilds review-clean PR branch preserving base reviews (PR #789, SPEC §5.4).
 
 use crate::error::{EngineError, ErrorCode, Refused, Result};
+use crate::git::ci_gate::{resolve_ci_timeouts, wait_mergeable};
 use crate::git::gh::run_gh_json;
 use crate::git::worktree::{code_tree_without_reviews, worktree_path};
-use crate::ops::{OpContext, OpOutcome};
+use crate::ops::{implement_code_commit, readiness_outcome, OpContext, OpOutcome};
 use crate::schema::REVIEW_PATH;
 use serde_json::{json, Value};
 
@@ -29,16 +30,7 @@ pub fn run(ctx: &OpContext<'_>) -> Result<OpOutcome> {
         .or_else(|| base_out["base_commit"].as_str())
         .unwrap_or(&ctx.state.integration_tip)
         .to_string();
-    let code_commit = ctx.doc["records"]["implement"]["output"]["code"]["commit"]
-        .as_str()
-        .or_else(|| {
-            ctx.eval
-                .inputs
-                .get("code")
-                .and_then(|c| c.get("commit"))
-                .and_then(Value::as_str)
-        })
-        .ok_or_else(|| Refused::new(ErrorCode::NotReady, "missing implement.code.commit"))?;
+    let code_commit = implement_code_commit(ctx)?;
 
     let clean_tree = code_tree_without_reviews(ctx.git, code_commit)?;
     let final_tree = preserve_base_review_subtree(ctx, &base_commit, &clean_tree)?;
@@ -64,15 +56,34 @@ pub fn run(ctx: &OpContext<'_>) -> Result<OpOutcome> {
     }
 
     let pr_info = ensure_pr(ctx, &pr_branch, &base_branch, &pr_head, title)?;
-    let ci_info = json!({"required": ctx.state.policy["settings"]["verification"]["required_ci"], "passed": true});
+    let is_local_pr = pr_info["url"]
+        .as_str()
+        .is_some_and(|u| u.starts_with("local://") || u.starts_with("git://"));
+
+    let (passed, findings) = if ctx.state.remote.is_some() && !ctx.state.offline && !is_local_pr {
+        let pr_num = pr_info["number"]
+            .as_u64()
+            .ok_or_else(|| Refused::new(ErrorCode::Remote, "missing PR number from ensure_pr"))?;
+        let (timeout, poll) = resolve_ci_timeouts(&ctx.state.policy);
+        let readiness = wait_mergeable(&ctx.git.repo_root, pr_num, &pr_head, timeout, poll)?;
+        readiness_outcome(ctx, pr_num, readiness)?
+    } else {
+        (true, Vec::new())
+    };
+
+    let ci_info = json!({
+        "required": ctx.state.policy["settings"]["verification"]["required_ci"],
+        "passed": passed,
+        "ready": passed,
+    });
 
     Ok(OpOutcome {
-        ok: true,
+        ok: passed,
         output: json!({
             "pr": pr_info,
             "ci": ci_info,
         }),
-        findings: Vec::new(),
+        findings,
     })
 }
 
@@ -122,7 +133,7 @@ fn ensure_pr(
     pr_head: &str,
     title: &str,
 ) -> Result<Value> {
-    if ctx.state.remote.is_none() {
+    if ctx.state.remote.is_none() || ctx.state.offline {
         return Ok(json!({
             "number": ctx.goal_id,
             "head_branch": pr_branch,
@@ -168,27 +179,12 @@ fn ensure_pr(
             "number,url",
         ],
     );
-    match created {
-        Ok(pr) => Ok(json!({
-            "number": pr["number"],
-            "head_branch": pr_branch,
-            "base_branch": base_branch,
-            "head_sha": pr_head,
-            "url": pr["url"],
-        })),
-        Err(e) => {
-            if std::env::var("ZZZOPS_GH_BIN").is_ok() {
-                Err(e)
-            } else {
-                // Local bare remote without GitHub host: record local PR metadata cleanly.
-                Ok(json!({
-                    "number": ctx.goal_id,
-                    "head_branch": pr_branch,
-                    "base_branch": base_branch,
-                    "head_sha": pr_head,
-                    "url": format!("git://remote/{pr_branch}"),
-                }))
-            }
-        }
-    }
+    let pr = created?;
+    Ok(json!({
+        "number": pr["number"],
+        "head_branch": pr_branch,
+        "base_branch": base_branch,
+        "head_sha": pr_head,
+        "url": pr["url"],
+    }))
 }

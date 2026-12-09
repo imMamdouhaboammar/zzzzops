@@ -89,6 +89,7 @@ pub fn run(g: &GlobalOpts, args: FactoryArgs) -> Result<Value> {
                 holder_prefix: r.holder_prefix,
                 max_cycles: r.max_cycles,
                 stop_when_idle: r.stop_when_idle,
+                ..Default::default()
             };
             run_daemon(g, &opts)
         }

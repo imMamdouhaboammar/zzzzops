@@ -21,6 +21,10 @@ pub fn ensure_worktree(git: &Git, goal_id: u64, base_commit: &str) -> Result<Pat
     let wt = worktree_path(git, goal_id);
     let wref = work_ref(&git.namespace, goal_id);
     if wt.exists() {
+        #[cfg(unix)]
+        if crate::exec::sandbox_user().is_some() {
+            ensure_sandbox_worktree_permissions(&wt)?;
+        }
         return Ok(wt);
     }
     if let Some(parent) = wt.parent() {
@@ -40,7 +44,86 @@ pub fn ensure_worktree(git: &Git, goal_id: u64, base_commit: &str) -> Result<Pat
     if out.rc != 0 {
         return Err(EngineError(format!("git worktree add failed: {}", out.stderr)).into());
     }
+    #[cfg(unix)]
+    if crate::exec::sandbox_user().is_some() {
+        ensure_sandbox_worktree_permissions(&wt)?;
+    }
     Ok(wt)
+}
+
+#[cfg(unix)]
+fn ensure_sandbox_worktree_permissions(root: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let meta = std::fs::symlink_metadata(&dir).map_err(|e| {
+            Refused::new(
+                ErrorCode::Environment,
+                format!("failed reading metadata for {}: {e}", dir.display()),
+            )
+        })?;
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            let mode = meta.permissions().mode();
+            let desired = mode | 0o777;
+            if desired != mode {
+                std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(desired)).map_err(
+                    |e| {
+                        Refused::new(
+                            ErrorCode::Environment,
+                            format!("failed setting permissions on {}: {e}", dir.display()),
+                        )
+                    },
+                )?;
+            }
+            let entries = std::fs::read_dir(&dir).map_err(|e| {
+                Refused::new(
+                    ErrorCode::Environment,
+                    format!("failed reading dir {}: {e}", dir.display()),
+                )
+            })?;
+            for entry in entries {
+                let entry = entry.map_err(|e| {
+                    Refused::new(
+                        ErrorCode::Environment,
+                        format!("failed iterating dir {}: {e}", dir.display()),
+                    )
+                })?;
+                if entry.file_name() == ".git" {
+                    continue;
+                }
+                let path = entry.path();
+                let emeta = std::fs::symlink_metadata(&path).map_err(|e| {
+                    Refused::new(
+                        ErrorCode::Environment,
+                        format!("failed reading metadata for {}: {e}", path.display()),
+                    )
+                })?;
+                if emeta.file_type().is_symlink() {
+                    continue;
+                }
+                if emeta.is_dir() {
+                    stack.push(path);
+                } else {
+                    let emode = emeta.permissions().mode();
+                    let exec = if (emode & 0o111) != 0 { 0o111 } else { 0 };
+                    let desired = emode | 0o666 | exec;
+                    if desired != emode {
+                        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(desired))
+                            .map_err(|e| {
+                            Refused::new(
+                                ErrorCode::Environment,
+                                format!("failed setting permissions on {}: {e}", path.display()),
+                            )
+                        })?;
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Refuses worktree mutations if uncommitted files exist inside `wt`.
