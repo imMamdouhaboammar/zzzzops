@@ -178,6 +178,8 @@ jobs:
 
 The composite action ([`action/action.yml`](action/action.yml)) verifies the `zzzzops` release tarball SHA-256 checksum, isolates worker execution under the unprivileged `zzzzops-sandbox` user, and keeps `NVIDIA_API_KEY` out of child processes behind a localhost-only proxy ([`action/agent/key-proxy.ts`](action/agent/key-proxy.ts)).
 
+For self-hosting the `zzzzops-app` OIDC/webhook gateway or registering your own GitHub App, see [`docs/github-app.md`](docs/github-app.md).
+
 ### Initialize a Repository & Run a Goal
 
 ```sh
