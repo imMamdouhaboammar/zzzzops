@@ -205,13 +205,17 @@ pub fn run_tick(
         };
 
         let holder = format!("{}:{}-c{}-{}", opts.holder_prefix, action.node, cycle, idx);
+        let has_expired_lease = state
+            .leases
+            .get(&(action.goal, action.node.clone()))
+            .is_some_and(|l| l.is_expired(now));
         let start_res = run_start(
             g,
             StartArgs {
                 goal: action.goal.to_string(),
                 node: action.node.clone(),
                 holder: holder.clone(),
-                reclaim: action.reason == "reclaim",
+                reclaim: action.reason == "reclaim" || has_expired_lease,
                 force: false,
             },
         );
@@ -263,6 +267,10 @@ pub fn run_tick(
             .map(|(idx, act)| {
                 let holder = format!("{}:op-c{}-{}", opts.holder_prefix, cycle, idx);
                 let cas_lock = &git_cas_mutex;
+                let has_expired_lease = state
+                    .leases
+                    .get(&(act.goal, act.node.clone()))
+                    .is_some_and(|l| l.is_expired(now));
                 scope.spawn(move || {
                     let _guard = cas_lock.lock().unwrap();
                     let res = run_start(
@@ -271,7 +279,7 @@ pub fn run_tick(
                             goal: act.goal.to_string(),
                             node: act.node.clone(),
                             holder,
-                            reclaim: act.reason == "reclaim",
+                            reclaim: act.reason == "reclaim" || has_expired_lease,
                             force: false,
                         },
                     );
