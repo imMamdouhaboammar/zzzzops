@@ -40,6 +40,18 @@ pub fn build_task_card(
     let lenses = collect_lenses(graph, doc, state, &ev.node);
     let memories = collect_memories(doc, state, &ev.node);
     let candidates = collect_filter_candidates(doc, graph, &ev.node);
+    let prior_findings: Vec<Value> = doc
+        .get("records")
+        .and_then(|r| r.get(&ev.node))
+        .and_then(|rec| rec.get("findings"))
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter(|f| f.get("status").and_then(Value::as_str) == Some("open"))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
     let schema = output_schema(graph, &ev.node, ev.live_corrections.len());
     let commands = json!({
         "renew": format!("zzzzops renew {goal_id} {} --attempt {attempt}", ev.node),
@@ -61,6 +73,7 @@ pub fn build_task_card(
         "inputs": ev.inputs,
         "lenses": lenses,
         "candidates": candidates,
+        "prior_findings": prior_findings,
         "corrections": ev.live_corrections,
         "notes": ev.live_notes,
         "memories": memories,
