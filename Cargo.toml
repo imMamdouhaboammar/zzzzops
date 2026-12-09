@@ -10,6 +10,9 @@ readme = "README.md"
 keywords = ["git", "mcp", "agents", "workflow", "cli"]
 categories = ["command-line-utilities", "development-tools"]
 
+[workspace]
+members = [".", "crates/zzzzops-app"]
+
 [dependencies]
 chrono = { version = "0.4.45", features = ["serde"] }
 clap = { version = "4.6.10", features = ["derive"] }
