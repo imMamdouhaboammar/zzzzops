@@ -15,6 +15,8 @@ use serde::Deserialize;
 use serde_json::json;
 use sha2::Sha256;
 
+use crate::github::GitHubApi;
+use crate::onboarding::{onboard, OnboardOutcome, OnboardingStore};
 use crate::problem::ProblemDetails;
 use crate::AppState;
 
@@ -42,7 +44,7 @@ pub trait WebhookDispatcher: Send + Sync {
     async fn dispatch(&self, event: WebhookEvent);
 }
 
-/// Default dispatcher that logs received onboarding events to stderr (Task 8 wires live onboarding).
+/// Default dispatcher that logs received onboarding events to stderr without calling GitHub.
 pub struct LoggingWebhookDispatcher;
 
 #[async_trait]
@@ -66,6 +68,76 @@ impl WebhookDispatcher for LoggingWebhookDispatcher {
                     "webhook: installation_repositories.added installation_id={installation_id} repos={}",
                     repositories.len()
                 );
+            }
+        }
+    }
+}
+
+/// Live webhook dispatcher that triggers repository onboarding for newly installed repositories.
+pub struct OnboardingWebhookDispatcher {
+    github: Arc<dyn GitHubApi>,
+    store: Arc<OnboardingStore>,
+}
+
+impl OnboardingWebhookDispatcher {
+    pub fn new(github: Arc<dyn GitHubApi>, store: Arc<OnboardingStore>) -> Self {
+        Self { github, store }
+    }
+}
+
+#[async_trait]
+impl WebhookDispatcher for OnboardingWebhookDispatcher {
+    async fn dispatch(&self, event: WebhookEvent) {
+        let (event_name, installation_id, repositories) = match event {
+            WebhookEvent::InstallationCreated {
+                installation_id,
+                repositories,
+            } => ("installation.created", installation_id, repositories),
+            WebhookEvent::InstallationRepositoriesAdded {
+                installation_id,
+                repositories,
+            } => (
+                "installation_repositories.added",
+                installation_id,
+                repositories,
+            ),
+        };
+
+        eprintln!(
+            "webhook: {event_name} installation_id={installation_id} repos={}",
+            repositories.len()
+        );
+
+        let mut tasks = tokio::task::JoinSet::new();
+        for repo in repositories {
+            let github = self.github.clone();
+            let store = self.store.clone();
+            tasks.spawn(async move {
+                match onboard(github.as_ref(), &repo).await {
+                    Ok(OnboardOutcome::Opened(url)) => {
+                        eprintln!(
+                            "onboarding: opened PR for {repo} (installation_id={installation_id}): {url}"
+                        );
+                        store.record(installation_id, repo, url);
+                    }
+                    Ok(OnboardOutcome::AlreadyConfigured) => {
+                        eprintln!("onboarding: skipped {repo} (already configured)");
+                    }
+                    Ok(OnboardOutcome::AlreadyPending) => {
+                        eprintln!("onboarding: skipped {repo} (onboarding branch already pending)");
+                    }
+                    Err(err) => {
+                        eprintln!(
+                            "onboarding: failed for {repo} (installation_id={installation_id}): {err}"
+                        );
+                    }
+                }
+            });
+        }
+
+        while let Some(res) = tasks.join_next().await {
+            if let Err(err) = res {
+                eprintln!("onboarding: worker task panicked: {err}");
             }
         }
     }

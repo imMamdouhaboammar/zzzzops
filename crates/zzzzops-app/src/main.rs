@@ -9,7 +9,6 @@ use tokio::net::TcpListener;
 use zzzzops_app::config::Config;
 use zzzzops_app::github::ReqwestGitHubApi;
 use zzzzops_app::oidc::{HttpJwksProvider, OidcVerifier};
-use zzzzops_app::webhook::LoggingWebhookDispatcher;
 use zzzzops_app::{build_router, AppState};
 
 #[tokio::main]
@@ -43,11 +42,10 @@ async fn main() -> ExitCode {
     };
 
     let oidc = OidcVerifier::new(jwks_provider, config.oidc_audience.clone());
-    let state = Arc::new(AppState::new(
+    let state = Arc::new(AppState::with_live_onboarding(
         config.webhook_secret.clone(),
         oidc,
         github,
-        Arc::new(LoggingWebhookDispatcher),
     ));
 
     let app = build_router(state);

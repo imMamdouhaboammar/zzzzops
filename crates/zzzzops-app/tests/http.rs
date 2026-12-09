@@ -22,7 +22,9 @@ use serde_json::{json, Value};
 use sha2::Sha256;
 use tower::ServiceExt;
 
-use zzzzops_app::github::{GitHubApi, GitHubError, InstallationToken, TokenPermissions};
+use zzzzops_app::github::{
+    CreateBranchOutcome, GitHubApi, GitHubError, InstallationToken, TokenPermissions,
+};
 use zzzzops_app::oidc::{JwksError, JwksProvider, OidcVerifier, GITHUB_OIDC_ISSUER};
 use zzzzops_app::webhook::{WebhookDispatcher, WebhookEvent};
 use zzzzops_app::{build_router, AppState};
@@ -205,6 +207,50 @@ impl GitHubApi for FakeGitHubApi {
             token: format!("ghs_test_token_{installation_id}_{repository_id}"),
             expires_at: "2099-01-01T00:00:00Z".to_string(),
         })
+    }
+
+    async fn default_branch(&self, _repo: &str) -> Result<String, GitHubError> {
+        Ok("main".to_string())
+    }
+
+    async fn file_exists(
+        &self,
+        _repo: &str,
+        _branch: &str,
+        _path: &str,
+    ) -> Result<bool, GitHubError> {
+        Ok(false)
+    }
+
+    async fn create_branch(
+        &self,
+        _repo: &str,
+        _branch: &str,
+        _from_branch: &str,
+    ) -> Result<CreateBranchOutcome, GitHubError> {
+        Ok(CreateBranchOutcome::Created)
+    }
+
+    async fn put_file(
+        &self,
+        _repo: &str,
+        _branch: &str,
+        _path: &str,
+        _content: &str,
+        _message: &str,
+    ) -> Result<(), GitHubError> {
+        Ok(())
+    }
+
+    async fn open_pr(
+        &self,
+        repo: &str,
+        _title: &str,
+        _head: &str,
+        _base: &str,
+        _body: &str,
+    ) -> Result<String, GitHubError> {
+        Ok(format!("https://github.com/{repo}/pull/1"))
     }
 }
 
