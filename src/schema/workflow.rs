@@ -479,16 +479,6 @@ mod tests {
             .content;
         let wf: Value = serde_json::from_str(wf_raw).unwrap();
         let pol: Value = serde_json::from_str(pol_raw).unwrap();
-        let ops = &[
-            "git.base",
-            "checks.run",
-            "git.integrate",
-            "github.merge",
-            "git.line_sync",
-            "git.line_finish",
-            "git.forward_prepare",
-            "git.forward_finish",
-        ];
         let errs = validate_workflow(
             &wf,
             Some(&pol),
@@ -497,7 +487,7 @@ mod tests {
                     .iter()
                     .any(|t| t.rel_path == format!("prompts/{p}"))
             },
-            ops,
+            crate::ops::KNOWN_OPS,
         );
         assert!(errs.is_empty(), "workflow validation errors: {errs:?}");
     }

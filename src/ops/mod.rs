@@ -29,6 +29,23 @@ pub const KNOWN_OPS: &[&str] = &[
     "git.forward_finish",
 ];
 
+/// Returns the goal's base commit from `records.base.output.base_commit`,
+/// falling back to `records.pr_base.output.base_commit`, then `fallback`.
+pub fn goal_base_commit<'a>(doc: &'a Value, fallback: &'a str) -> &'a str {
+    let records = doc.get("records");
+    let from_node = |node: &str| {
+        records
+            .and_then(|r| r.get(node))
+            .and_then(|rec| rec.get("output"))
+            .and_then(|o| o.get("base_commit"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+    };
+    from_node("base")
+        .or_else(|| from_node("pr_base"))
+        .unwrap_or(fallback)
+}
+
 pub struct OpContext<'a> {
     pub git: &'a Git,
     pub state: &'a RepoState,

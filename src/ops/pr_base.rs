@@ -58,6 +58,31 @@ pub fn run(ctx: &OpContext<'_>) -> Result<OpOutcome> {
     let wt = ensure_worktree(ctx.git, ctx.goal_id, head_sha)?;
     require_clean_worktree(ctx.git, &wt)?;
 
+    let current_head = ctx
+        .git
+        .run_in(&wt, &["rev-parse", "HEAD"], None, &[])?
+        .stdout_str();
+    if current_head != head_sha {
+        let reset_out = ctx
+            .git
+            .run_in(&wt, &["reset", "--hard", head_sha], None, &[])?;
+        if reset_out.rc != 0 {
+            return Err(EngineError(format!(
+                "git reset --hard {head_sha} failed: {}",
+                reset_out.stderr.trim()
+            ))
+            .into());
+        }
+        let clean_out = ctx.git.run_in(&wt, &["clean", "-fd"], None, &[])?;
+        if clean_out.rc != 0 {
+            return Err(EngineError(format!(
+                "git clean -fd failed: {}",
+                clean_out.stderr.trim()
+            ))
+            .into());
+        }
+    }
+
     let is_anc = ctx.git.run_in(
         &wt,
         &["merge-base", "--is-ancestor", &base_commit, "HEAD"],

@@ -3,7 +3,7 @@
 use crate::error::{ErrorCode, Refused, Result};
 use crate::exec::{run_bounded_shell, BoundedExecOpts};
 use crate::git::worktree::{changed_code_paths, code_tree_without_reviews, worktree_path};
-use crate::ops::{OpContext, OpOutcome};
+use crate::ops::{goal_base_commit, OpContext, OpOutcome};
 use crate::quality::receipts::{save_receipt, CheckReceipt};
 use crate::quality::scanners::run_quality_scan;
 use crate::quality::QualityConfig;
@@ -71,9 +71,7 @@ pub fn run(ctx: &OpContext<'_>) -> Result<OpOutcome> {
         }));
     }
 
-    let base_commit = ctx.doc["records"]["base"]["output"]["base_commit"]
-        .as_str()
-        .unwrap_or(&ctx.state.integration_tip);
+    let base_commit = goal_base_commit(ctx.doc, &ctx.state.integration_tip);
     let head_commit = ctx
         .git
         .run_in(&wt, &["rev-parse", "HEAD"], None, &[])
