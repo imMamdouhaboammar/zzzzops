@@ -77,11 +77,50 @@ impl WebhookDispatcher for LoggingWebhookDispatcher {
 pub struct OnboardingWebhookDispatcher {
     github: Arc<dyn GitHubApi>,
     store: Arc<OnboardingStore>,
+    background: bool,
 }
 
 impl OnboardingWebhookDispatcher {
     pub fn new(github: Arc<dyn GitHubApi>, store: Arc<OnboardingStore>) -> Self {
-        Self { github, store }
+        Self {
+            github,
+            store,
+            background: false,
+        }
+    }
+
+    /// Spawn onboarding work in detached background tasks so `POST /webhook` returns within GitHub's 10s timeout.
+    pub fn new_background(github: Arc<dyn GitHubApi>, store: Arc<OnboardingStore>) -> Self {
+        Self {
+            github,
+            store,
+            background: true,
+        }
+    }
+}
+
+async fn run_onboarding_repo(
+    github: Arc<dyn GitHubApi>,
+    store: Arc<OnboardingStore>,
+    installation_id: u64,
+    repo: String,
+) {
+    match onboard(github.as_ref(), &repo).await {
+        Ok(OnboardOutcome::Opened(url)) => {
+            eprintln!(
+                "onboarding: opened PR for {repo} (installation_id={installation_id}): {url}"
+            );
+            store.record(installation_id, repo, url);
+        }
+        Ok(OnboardOutcome::AlreadyConfigured) => {
+            eprintln!("onboarding: skipped {repo} (already configured)");
+        }
+        Ok(OnboardOutcome::AlreadyPending) => {
+            eprintln!("onboarding: skipped {repo} (onboarding branch already pending)");
+        }
+        Err(err) => {
+            eprintln!("onboarding: failed for {repo} (installation_id={installation_id}): {err}");
+        }
     }
 }
 
@@ -108,30 +147,23 @@ impl WebhookDispatcher for OnboardingWebhookDispatcher {
             repositories.len()
         );
 
+        if self.background {
+            for repo in repositories {
+                let github = self.github.clone();
+                let store = self.store.clone();
+                tokio::spawn(async move {
+                    run_onboarding_repo(github, store, installation_id, repo).await;
+                });
+            }
+            return;
+        }
+
         let mut tasks = tokio::task::JoinSet::new();
         for repo in repositories {
             let github = self.github.clone();
             let store = self.store.clone();
             tasks.spawn(async move {
-                match onboard(github.as_ref(), &repo).await {
-                    Ok(OnboardOutcome::Opened(url)) => {
-                        eprintln!(
-                            "onboarding: opened PR for {repo} (installation_id={installation_id}): {url}"
-                        );
-                        store.record(installation_id, repo, url);
-                    }
-                    Ok(OnboardOutcome::AlreadyConfigured) => {
-                        eprintln!("onboarding: skipped {repo} (already configured)");
-                    }
-                    Ok(OnboardOutcome::AlreadyPending) => {
-                        eprintln!("onboarding: skipped {repo} (onboarding branch already pending)");
-                    }
-                    Err(err) => {
-                        eprintln!(
-                            "onboarding: failed for {repo} (installation_id={installation_id}): {err}"
-                        );
-                    }
-                }
+                run_onboarding_repo(github, store, installation_id, repo).await;
             });
         }
 

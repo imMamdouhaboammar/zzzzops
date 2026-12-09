@@ -46,7 +46,7 @@ impl AppState {
         }
     }
 
-    /// Construct gateway state wired with the live onboarding webhook dispatcher.
+    /// Construct gateway state wired with the live onboarding webhook dispatcher (inline, for tests).
     pub fn with_live_onboarding(
         webhook_secret: String,
         oidc: OidcVerifier,
@@ -57,6 +57,26 @@ impl AppState {
             github.clone(),
             onboarding.clone(),
         ));
+        Self {
+            webhook_secret,
+            deliveries: DeliveryCache::default(),
+            oidc,
+            github,
+            dispatcher,
+            onboarding,
+        }
+    }
+
+    /// Construct gateway state wired with detached background onboarding so webhooks never hit GitHub's 10s timeout.
+    pub fn with_background_onboarding(
+        webhook_secret: String,
+        oidc: OidcVerifier,
+        github: Arc<dyn GitHubApi>,
+    ) -> Self {
+        let onboarding = Arc::new(OnboardingStore::default());
+        let dispatcher: Arc<dyn WebhookDispatcher> = Arc::new(
+            OnboardingWebhookDispatcher::new_background(github.clone(), onboarding.clone()),
+        );
         Self {
             webhook_secret,
             deliveries: DeliveryCache::default(),

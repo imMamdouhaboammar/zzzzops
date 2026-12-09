@@ -39,7 +39,7 @@ async fn main() -> ExitCode {
     };
 
     let oidc = OidcVerifier::new(jwks_provider, config.oidc_audience.clone());
-    let state = Arc::new(AppState::with_live_onboarding(
+    let state = Arc::new(AppState::with_background_onboarding(
         config.webhook_secret.clone(),
         oidc,
         github,
