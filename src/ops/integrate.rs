@@ -2,7 +2,7 @@
 
 use crate::error::{EngineError, ErrorCode, Refused, Result};
 use crate::git::ci_gate::{resolve_ci_timeouts, wait_mergeable};
-use crate::git::gh::run_gh_json;
+use crate::git::gh::{create_pr, run_gh_json};
 use crate::git::worktree::{code_tree_without_reviews, worktree_path};
 use crate::ops::{implement_code_commit, readiness_outcome, OpContext, OpOutcome};
 use crate::schema::REVIEW_PATH;
@@ -18,10 +18,14 @@ pub fn run(ctx: &OpContext<'_>) -> Result<OpOutcome> {
     }
 
     let base_out = &ctx.doc["records"]["base"]["output"];
-    let base_branch = base_out["branch"]
+    let recorded_base = base_out["branch"]
         .as_str()
-        .unwrap_or(&ctx.state.integration_branch)
-        .to_string();
+        .unwrap_or(&ctx.state.integration_branch);
+    let base_branch = if recorded_base == "main" && ctx.state.integration_branch != "main" {
+        ctx.state.integration_branch.clone()
+    } else {
+        recorded_base.to_string()
+    };
     let base_commit = ctx
         .eval
         .inputs
@@ -161,30 +165,16 @@ fn ensure_pr(
             "url": pr["url"],
         }));
     }
-    let body = format!("ZzzOps goal G{}.", ctx.goal_id);
-    let created = run_gh_json(
-        &ctx.git.repo_root,
-        &[
-            "pr",
-            "create",
-            "--head",
-            pr_branch,
-            "--base",
-            base_branch,
-            "--title",
-            title,
-            "--body",
-            &body,
-            "--json",
-            "number,url",
-        ],
-    );
-    let pr = created?;
+    let body = match ctx.doc["links"]["issue"].as_u64() {
+        Some(issue) => format!("Closes #{issue}\n\nZzzOps goal G{}.", ctx.goal_id),
+        None => format!("ZzzOps goal G{}.", ctx.goal_id),
+    };
+    let (number, url) = create_pr(&ctx.git.repo_root, pr_branch, base_branch, title, &body)?;
     Ok(json!({
-        "number": pr["number"],
+        "number": number,
         "head_branch": pr_branch,
         "base_branch": base_branch,
         "head_sha": pr_head,
-        "url": pr["url"],
+        "url": url,
     }))
 }

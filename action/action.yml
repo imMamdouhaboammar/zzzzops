@@ -228,7 +228,12 @@ runs:
           git config user.email "zzzzops[bot]@users.noreply.github.com"
         fi
         gh auth setup-git
-        zzzzops ci-run --json --max-workers "${INPUT_MAX_WORKERS:-2}"
+        DEFAULT_BRANCH="${{ github.event.repository.default_branch }}"
+        INTEGRATION_ARGS=()
+        if [ -n "${DEFAULT_BRANCH}" ]; then
+          INTEGRATION_ARGS=(--integration "${DEFAULT_BRANCH}")
+        fi
+        zzzzops "${INTEGRATION_ARGS[@]}" ci-run --json --max-workers "${INPUT_MAX_WORKERS:-2}"
 
     - name: Stop NVIDIA key proxy
       if: always()

@@ -3,7 +3,7 @@
 use crate::canon::ZERO_OID;
 use crate::error::{ErrorCode, Refused, Result};
 use crate::git::ci_gate::{resolve_ci_timeouts, wait_mergeable};
-use crate::git::gh::{run_gh, run_gh_json};
+use crate::git::gh::{create_pr, run_gh, run_gh_json};
 use crate::ops::{implement_code_commit, readiness_outcome, OpContext, OpOutcome};
 use serde_json::{json, Value};
 
@@ -177,30 +177,13 @@ fn publish_fork_companion(
             "Companion repair PR for #{orig_pr_number} (ZzzOps goal G{}).",
             ctx.goal_id
         );
-        let created = run_gh_json(
+        let (num, url) = create_pr(
             &ctx.git.repo_root,
-            &[
-                "pr",
-                "create",
-                "--base",
-                base_ref,
-                "--head",
-                &companion_branch,
-                "--title",
-                &title,
-                "--body",
-                &body,
-                "--json",
-                "number,url",
-            ],
+            &companion_branch,
+            base_ref,
+            &title,
+            &body,
         )?;
-        let num = created["number"].as_u64().ok_or_else(|| {
-            Refused::new(
-                ErrorCode::Remote,
-                "created companion PR missing number in gh output",
-            )
-        })?;
-        let url = created["url"].as_str().unwrap_or("").to_string();
 
         let orig_pr_str = orig_pr_number.to_string();
         let comment_body = format!(

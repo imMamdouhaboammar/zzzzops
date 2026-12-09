@@ -46,3 +46,78 @@ pub fn run_gh_json(dir: &Path, args: &[&str]) -> Result<Value> {
         )
     })
 }
+
+/// Creates a GitHub pull request via `gh pr create` (which prints the PR URL on stdout, not `--json`)
+/// and returns `(number, url)`. Also accepts JSON `{number, url}` for fake `gh` test doubles.
+pub fn create_pr(
+    dir: &Path,
+    head: &str,
+    base: &str,
+    title: &str,
+    body: &str,
+) -> Result<(u64, String)> {
+    let out = run_gh(
+        dir,
+        &[
+            "pr", "create", "--head", head, "--base", base, "--title", title, "--body", body,
+        ],
+    )?;
+    if let Some(parsed) = parse_pr_create_output(&out) {
+        return Ok(parsed);
+    }
+    let viewed = run_gh_json(dir, &["pr", "view", head, "--json", "number,url"])?;
+    let num = viewed["number"].as_u64().ok_or_else(|| {
+        Refused::new(
+            ErrorCode::Remote,
+            format!("gh pr view {head} missing numeric PR number"),
+        )
+    })?;
+    let url = viewed["url"].as_str().unwrap_or("").to_string();
+    Ok((num, url))
+}
+
+fn parse_pr_create_output(raw: &str) -> Option<(u64, String)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
+        if let Some(num) = val.get("number").and_then(Value::as_u64) {
+            let url = val
+                .get("url")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            return Some((num, url));
+        }
+    }
+    for line in trimmed.lines().rev() {
+        let line = line.trim();
+        if let Some(idx) = line.rfind("/pull/") {
+            let tail = &line[idx + "/pull/".len()..];
+            let digits: String = tail.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if let Ok(num) = digits.parse::<u64>() {
+                return Some((num, line.to_string()));
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_pr_create_output_handles_url_and_json() {
+        assert_eq!(
+            parse_pr_create_output("https://github.com/acme/repo/pull/156\n"),
+            Some((156, "https://github.com/acme/repo/pull/156".to_string()))
+        );
+        assert_eq!(
+            parse_pr_create_output(r#"{"number":42,"url":"https://github.com/acme/repo/pull/42"}"#),
+            Some((42, "https://github.com/acme/repo/pull/42".to_string()))
+        );
+        assert_eq!(parse_pr_create_output("unexpected output"), None);
+    }
+}
