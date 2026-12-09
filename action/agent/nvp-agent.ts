@@ -454,6 +454,65 @@ export function sanitizeCanonicalJson(value: unknown): unknown {
   return value;
 }
 
+function normalizeFindings(
+  rawFindings: unknown,
+  card: Record<string, unknown>,
+  decision: string,
+): unknown[] {
+  const priorSources = [
+    card.prior_findings,
+    isPlainObject(card.inputs) ? card.inputs.prior_findings : undefined,
+  ];
+  const priorById = new Map<string, Record<string, unknown>>();
+  for (const src of priorSources) {
+    if (!Array.isArray(src)) continue;
+    for (const item of src) {
+      if (isPlainObject(item) && typeof item.id === "string" && item.id.trim()) {
+        priorById.set(item.id, item);
+      }
+    }
+  }
+
+  const normalized: unknown[] = [];
+  const seenPriorIds = new Set<string>();
+  const items = Array.isArray(rawFindings) ? rawFindings : [];
+
+  for (const item of items) {
+    if (!isPlainObject(item)) continue;
+    const copy: Record<string, unknown> = { ...item };
+    const rawId = typeof copy.id === "string" ? copy.id.trim() : "";
+
+    if (rawId && priorById.has(rawId)) {
+      seenPriorIds.add(rawId);
+      const st = typeof copy.status === "string" ? copy.status.trim() : "";
+      copy.status = st === "open" || st === "resolved" ? st : "open";
+      normalized.push(copy);
+      continue;
+    }
+
+    // New finding: records.rs rejects synthetic IDs without prior_findings match.
+    delete copy.id;
+    delete copy.status;
+    if (typeof copy.follows === "string" && !priorById.has(copy.follows)) {
+      delete copy.follows;
+    }
+    normalized.push(copy);
+  }
+
+  for (const [fid, prior] of priorById.entries()) {
+    if (seenPriorIds.has(fid)) continue;
+    const priorStatus = typeof prior.status === "string" ? prior.status : "open";
+    if (priorStatus === "open") {
+      normalized.push({
+        id: fid,
+        status: decision === "approved" ? "resolved" : "open",
+      });
+    }
+  }
+
+  return normalized;
+}
+
 export function normalizeOutput(
   raw: Record<string, unknown>,
   card: Record<string, unknown>,
@@ -486,17 +545,18 @@ export function normalizeOutput(
     }
   }
 
-  const isReviewNode = node.startsWith("review") || "decision" in schema;
+  const isReviewNode =
+    node.startsWith("review") || node.startsWith("adversary") || "decision" in schema;
   if (isReviewNode) {
-    const findings = Array.isArray(raw.findings) ? raw.findings : [];
+    const rawFindings = Array.isArray(raw.findings) ? raw.findings : [];
     const decision =
       typeof raw.decision === "string" && raw.decision.trim()
         ? raw.decision
-        : findings.length > 0
+        : rawFindings.length > 0
           ? "changes_requested"
           : "approved";
     output.decision = decision;
-    output.findings = findings;
+    output.findings = normalizeFindings(rawFindings, card, decision);
   }
 
   if ("scaffold_needed" in schema || node === "review_design") {

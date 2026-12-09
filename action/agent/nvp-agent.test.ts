@@ -282,4 +282,26 @@ describe("nvp-agent", () => {
     });
     expect(JSON.stringify(cleaned)).not.toMatch(/\d+\.\d+/);
   });
+
+  test("normalizeOutput_strips_synthetic_finding_ids_and_preserves_prior_finding_updates", () => {
+    const out = normalizeOutput(
+      {
+        summary: "Found one new issue and resolved prior one",
+        decision: "changes_requested",
+        findings: [
+          { id: "adv-1", target: "design", severity: "major", text: "Missing edge case" },
+          { id: "adversary_design:1:1" },
+        ],
+      },
+      {
+        node: "adversary_design",
+        prior_findings: [{ id: "adversary_design:1:1", status: "open" }],
+        output_schema: { summary: "text", decision: "text", findings: "array" },
+      },
+    );
+    expect(out.output.findings).toEqual([
+      { target: "design", severity: "major", text: "Missing edge case" },
+      { id: "adversary_design:1:1", status: "open" },
+    ]);
+  });
 });
