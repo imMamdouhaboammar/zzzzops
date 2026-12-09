@@ -30,6 +30,7 @@ pub struct RepoState {
     pub leases: BTreeMap<(u64, String), Lease>,
     pub invalid_goals: BTreeMap<u64, String>,
     pub preview_ref: Option<String>,
+    pub offline: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -148,6 +149,7 @@ pub fn load_state_with_opts(
         leases,
         invalid_goals,
         preview_ref: policy_ref_opt.map(String::from),
+        offline,
     })
 }
 

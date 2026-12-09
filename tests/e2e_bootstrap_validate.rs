@@ -59,14 +59,14 @@ fn bootstrap_validate_idempotency_and_policy_branch_pause() {
     assert_eq!(rc, 0, "bootstrap failed: {boot}");
     assert_eq!(boot["ok"], true);
     assert_eq!(boot["committed"], true);
-    assert_eq!(boot["written"].as_array().unwrap().len(), 28);
+    assert_eq!(boot["written"].as_array().unwrap().len(), 29);
     git(&work, &["push", "origin", "main"]);
 
     // Second bootstrap without --force skips all existing files.
     let (rc2, boot2) = run_cli(&work, &["bootstrap"]);
     assert_eq!(rc2, 0);
     assert_eq!(boot2["written"].as_array().unwrap().len(), 0);
-    assert_eq!(boot2["skipped"].as_array().unwrap().len(), 28);
+    assert_eq!(boot2["skipped"].as_array().unwrap().len(), 29);
 
     // Local directory validation and repo validation pass.
     let (rc_dir, val_dir) = run_cli(&work, &["validate", "--policy", "--dir", ".zzzops"]);

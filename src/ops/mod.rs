@@ -6,6 +6,7 @@ pub mod forward_port;
 pub mod integrate;
 pub mod lines;
 pub mod merge;
+pub mod pr_base;
 pub mod quality;
 
 use crate::engine::frontier::NodeEval;
@@ -20,6 +21,8 @@ pub const KNOWN_OPS: &[&str] = &[
     "quality.scan",
     "git.integrate",
     "github.merge",
+    "github.pr_base",
+    "github.pr_publish",
     "git.line_sync",
     "git.line_finish",
     "git.forward_prepare",
@@ -50,6 +53,11 @@ pub fn run_op(op_name: &str, ctx: &OpContext<'_>) -> Result<OpOutcome> {
         "quality.scan" => quality::run(ctx),
         "git.integrate" => integrate::run(ctx),
         "github.merge" => merge::run(ctx),
+        "github.pr_base" => pr_base::run(ctx),
+        "github.pr_publish" => Err(Refused::new(
+            ErrorCode::OpError,
+            "github.pr_publish not implemented yet",
+        )),
         "git.line_sync" => lines::run_sync(ctx),
         "git.line_finish" => lines::run_finish(ctx),
         "git.forward_prepare" => forward_port::run_prepare(ctx),

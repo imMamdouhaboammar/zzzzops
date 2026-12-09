@@ -708,6 +708,225 @@
           }
         }
       }
+    },
+    "pr_repair": {
+      "terminal": [
+        "approve_merge"
+      ],
+      "nodes": {
+        "pr_base": {
+          "description": "Fetch the PR head into the goal worktree and merge the base branch.",
+          "kind": "op",
+          "op": "github.pr_base",
+          "workspace": true,
+          "stage": "delivery",
+          "inputs": {
+            "pr": {
+              "from": "goal.links.pr"
+            }
+          },
+          "outputs": {
+            "branch": "string",
+            "base_commit": "sha",
+            "pr_head": "sha",
+            "merged_base": "bool",
+            "conflicts": "list"
+          }
+        },
+        "implement": {
+          "description": "Repair the PR in the goal worktree, resolving conflicts, failing checks, and review findings.",
+          "kind": "agent",
+          "capability": "bounded",
+          "prompt": "pr_repair.md",
+          "workspace": true,
+          "stage": "delivery",
+          "inputs": {
+            "spec": {
+              "from": "goal.spec"
+            },
+            "conflicts": {
+              "from": "pr_base.conflicts"
+            },
+            "base": {
+              "from": "pr_base.base_commit"
+            }
+          },
+          "outputs": {
+            "code": "checkpoint",
+            "summary": "text"
+          },
+          "instructions": [
+            "code_quality",
+            "dependencies",
+            "security",
+            "git"
+          ]
+        },
+        "run_tests": {
+          "description": "Run the repository's verification commands on the exact code tree.",
+          "kind": "op",
+          "op": "checks.run",
+          "workspace": true,
+          "stage": "delivery",
+          "inputs": {
+            "code": {
+              "from": "implement.code.tree"
+            }
+          },
+          "policy": [
+            "verification.commands",
+            "verification"
+          ],
+          "outputs": {
+            "result": "object"
+          }
+        },
+        "review_impl": {
+          "description": "Implementation review through five lenses (compliance, correctness, missing, tests, craft), one pass per lens.",
+          "kind": "agent",
+          "capability": "reasoning",
+          "prompt": "review.md",
+          "stage": "delivery",
+          "skippable": false,
+          "review": {
+            "subject": "implement",
+            "filter": "filter_impl"
+          },
+          "inputs": {
+            "spec": {
+              "from": "goal.spec"
+            },
+            "code": {
+              "from": "implement.code.change"
+            },
+            "checks": {
+              "from": "run_tests.result",
+              "context": true
+            },
+            "base": {
+              "from": "pr_base.base_commit"
+            }
+          },
+          "instructions": [
+            "review",
+            "communication",
+            "security",
+            "code_quality",
+            "owner_questions"
+          ],
+          "lenses": {
+            "compliance": {
+              "prompt": "lens_compliance.md",
+              "skippable": false
+            },
+            "correctness": {
+              "prompt": "lens_correctness.md"
+            },
+            "missing": {
+              "prompt": "lens_missing.md",
+              "skippable": false
+            },
+            "tests": {
+              "prompt": "lens_tests.md"
+            },
+            "craft": {
+              "prompt": "lens_craft.md",
+              "skippable": false
+            }
+          }
+        },
+        "filter_impl": {
+          "description": "Independent filter of the implementation reviewer's findings: judges every note keep or note.",
+          "kind": "agent",
+          "capability": "bounded",
+          "prompt": "filter.md",
+          "stage": "delivery",
+          "skippable": false,
+          "inputs": {
+            "spec": {
+              "from": "goal.spec"
+            },
+            "code": {
+              "from": "implement.code.change"
+            },
+            "review": {
+              "from": "review_impl.summary"
+            }
+          },
+          "outputs": {
+            "summary": "text",
+            "verdicts": "object"
+          },
+          "instructions": [
+            "communication"
+          ]
+        },
+        "publish": {
+          "description": "Publish the repaired PR branch back to GitHub.",
+          "kind": "op",
+          "op": "github.pr_publish",
+          "workspace": true,
+          "stage": "delivery",
+          "inputs": {
+            "code": {
+              "from": "implement.code.tree"
+            },
+            "pr": {
+              "from": "goal.links.pr"
+            },
+            "filter": {
+              "from": "filter_impl.summary",
+              "context": true
+            },
+            "review": {
+              "from": "review_impl.summary",
+              "context": true
+            },
+            "checks": {
+              "from": "run_tests.result",
+              "context": true
+            }
+          },
+          "outputs": {
+            "pr": "object"
+          }
+        },
+        "approve_merge": {
+          "description": "The human decides to merge.",
+          "kind": "human",
+          "prompt": "approve_merge.md",
+          "stage": "delivery",
+          "skippable": false,
+          "review": {
+            "subject": "implement"
+          },
+          "inputs": {
+            "code": {
+              "from": "implement.code.change"
+            },
+            "summary": {
+              "from": "implement.summary",
+              "context": true
+            },
+            "filter": {
+              "from": "filter_impl.summary",
+              "context": true
+            },
+            "review": {
+              "from": "review_impl.summary",
+              "context": true
+            },
+            "checks": {
+              "from": "run_tests.result",
+              "context": true
+            },
+            "pr": {
+              "from": "publish.pr",
+              "context": true
+            }
+          }
+        }
+      }
     }
   }
 }
