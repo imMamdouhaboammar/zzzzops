@@ -94,11 +94,18 @@ where
 }
 
 fn normalize_pem(raw: &str) -> String {
-    if !raw.contains('\n') && raw.contains("\\n") {
-        raw.replace("\\n", "\n")
-    } else {
-        raw.to_string()
+    let mut s = raw.trim().to_string();
+    if s.len() >= 2 && s.starts_with('"') && s.ends_with('"') {
+        s = s[1..s.len() - 1].to_string();
     }
+    if !s.contains('\n') {
+        if s.contains("\\\\n") {
+            s = s.replace("\\\\n", "\n");
+        } else if s.contains("\\n") {
+            s = s.replace("\\n", "\n");
+        }
+    }
+    s.replace("\r\n", "\n")
 }
 
 #[cfg(test)]
@@ -154,6 +161,18 @@ mod tests {
         assert_eq!(cfg.app_private_key_pem, "LINE1\nLINE2");
         assert_eq!(cfg.oidc_audience, "custom-aud");
         assert_eq!(cfg.port, 9090);
+    }
+
+    #[test]
+    fn normalizes_double_escaped_and_quoted_pem() {
+        let cfg = Config::from_lookup(lookup_from(&[
+            (ENV_APP_ID, "12345"),
+            (ENV_APP_PRIVATE_KEY, "\"LINE1\\\\nLINE2\\\\nLINE3\""),
+            (ENV_WEBHOOK_SECRET, "s3cr3t"),
+        ]))
+        .expect("config should load");
+
+        assert_eq!(cfg.app_private_key_pem, "LINE1\nLINE2\nLINE3");
     }
 
     #[test]
