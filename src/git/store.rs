@@ -363,16 +363,26 @@ fn load_policy_and_workflow(
         .with_details(serde_json::json!({"missing": missing_caps})));
     }
 
-    let configured_branch = policy["settings"]["integration_branch"]
+    let mut configured_branch = policy["settings"]["integration_branch"]
         .as_str()
         .unwrap_or("main")
         .to_string();
     if let Some(req) = integration_opt {
         if req != configured_branch {
-            return Err(Refused::new(
-                ErrorCode::WrongIntegrationBranch,
-                format!("integration branch {req:?} does not match policy {configured_branch:?}"),
-            ));
+            let configured_exists = local_refs
+                .contains_key(&format!("refs/heads/{configured_branch}"))
+                || remote.is_some_and(|r| {
+                    local_refs.contains_key(&format!("refs/remotes/{r}/{configured_branch}"))
+                });
+            if configured_exists {
+                return Err(Refused::new(
+                    ErrorCode::WrongIntegrationBranch,
+                    format!(
+                        "integration branch {req:?} does not match policy {configured_branch:?}"
+                    ),
+                ));
+            }
+            configured_branch = req.to_string();
         }
     }
 

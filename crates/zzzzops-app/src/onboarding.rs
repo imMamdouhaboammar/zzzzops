@@ -260,12 +260,20 @@ pub async fn onboard(github: &dyn GitHubApi, repo: &str) -> Result<OnboardOutcom
         .await?;
 
     for file in DEFAULT_FILES {
+        let content = if file.path == ".zzzops/POLICY.json" && base_branch != "main" {
+            file.content.replace(
+                "\"integration_branch\": \"main\"",
+                &format!("\"integration_branch\": \"{base_branch}\""),
+            )
+        } else {
+            file.content.to_string()
+        };
         github
             .put_file(
                 repo,
                 ONBOARDING_BRANCH,
                 file.path,
-                file.content,
+                &content,
                 &format!("chore(zzzzops): add {}", file.path),
             )
             .await?;
