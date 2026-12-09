@@ -4,6 +4,7 @@ WORKDIR /app
 
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
+COPY templates ./templates
 COPY crates/zzzzops-app ./crates/zzzzops-app
 
 RUN cargo build --release --locked -p zzzzops-app

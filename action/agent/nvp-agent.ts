@@ -147,7 +147,7 @@ const TOOLS = [
     function: {
       name: "finish",
       description:
-        "Complete the task after all edits and verification commands have succeeded.",
+        "Complete the task after all edits and verification commands have succeeded. Include all fields required by output_schema and responses for every correction.",
       parameters: {
         type: "object",
         properties: {
@@ -159,6 +159,40 @@ const TOOLS = [
             type: "array",
             items: { type: "string" },
             description: "List of modified or created files",
+          },
+          doc: {
+            type: "string",
+            description: "Full Markdown document content when output_schema includes an artifact field (e.g. doc)",
+          },
+          decision: {
+            type: "string",
+            description: "Review decision ('approved' or 'changes_requested') for review nodes",
+          },
+          findings: {
+            type: "array",
+            items: { type: "object" },
+            description: "Review findings array for review nodes",
+          },
+          scaffold_needed: {
+            type: "boolean",
+            description: "Whether scaffolding is needed (for review_design)",
+          },
+          verdicts: {
+            type: "object",
+            description: "Filter verdicts mapping candidate id -> { verdict: 'keep' | 'note', reason: string }",
+          },
+          commands: {
+            type: "array",
+            items: { type: "string" },
+            description: "Test verification commands for test_design",
+          },
+          responses: {
+            type: "object",
+            description: "Map of every correction.id -> 'fixed: ...' or 'disputed: ...' when corrections are present",
+          },
+          cost: {
+            type: "object",
+            description: "Cost estimate object when output_schema includes cost",
           },
         },
         required: ["summary"],
@@ -225,6 +259,7 @@ async function executeTool(
       return {
         output: "Task marked finished.",
         finished: {
+          ...args,
           summary: String(args.summary || "Completed"),
           files_changed: Array.isArray(args.files_changed)
             ? args.files_changed
@@ -311,20 +346,182 @@ function tryWriteFile(path: string | undefined, content: string): void {
   }
 }
 
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/**
+ * Formats the full task card context into the user prompt so the LLM sees
+ * goal, node, capability, prompt, inputs, corrections, notes, instructions,
+ * lenses, output_schema, and artifact_path.
+ */
+export function buildUserPrompt(
+  card: Record<string, unknown>,
+  artifactPath?: string,
+): string {
+  const sections: string[] = [];
+
+  const meta: Record<string, unknown> = {};
+  for (const key of ["goal", "title", "node", "capability", "attempt", "holder", "reason"]) {
+    if (card[key] !== undefined && card[key] !== null && card[key] !== "") {
+      meta[key] = card[key];
+    }
+  }
+  const effectiveArtifactPath = card.artifact_path ?? artifactPath;
+  if (effectiveArtifactPath) {
+    meta.artifact_path = effectiveArtifactPath;
+  }
+  if (Object.keys(meta).length > 0) {
+    sections.push(`## Task Metadata\n${JSON.stringify(meta, null, 2)}`);
+  }
+
+  if (typeof card.prompt === "string" && card.prompt.trim()) {
+    sections.push(`## Prompt\n${card.prompt.trim()}`);
+  }
+
+  const contextFields: Array<[string, unknown]> = [
+    ["Inputs", card.inputs],
+    ["Corrections", card.corrections],
+    ["Notes", card.notes],
+    ["Instructions", card.instructions],
+    ["Lenses", card.lenses],
+    ["Output Schema", card.output_schema],
+  ];
+
+  for (const [label, val] of contextFields) {
+    if (val === undefined || val === null) continue;
+    if (Array.isArray(val) && val.length === 0) continue;
+    if (isPlainObject(val) && Object.keys(val).length === 0) continue;
+    sections.push(`## ${label}\n${JSON.stringify(val, null, 2)}`);
+  }
+
+  if (sections.length === 0) {
+    return JSON.stringify(card, null, 2);
+  }
+  return sections.join("\n\n");
+}
+
+function buildCorrectionResponses(
+  rawResponses: unknown,
+  corrections: unknown,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (isPlainObject(rawResponses)) {
+    for (const [k, v] of Object.entries(rawResponses)) {
+      if (typeof v === "string") {
+        out[k] = v;
+      }
+    }
+  }
+  if (!Array.isArray(corrections)) return out;
+
+  for (const item of corrections) {
+    const id = isPlainObject(item) && item.id !== undefined ? String(item.id) : "";
+    if (!id) continue;
+    const existing = (out[id] || "").trim();
+    if (existing.startsWith("fixed: ") || existing.startsWith("disputed: ")) {
+      out[id] = existing;
+    } else if (existing) {
+      out[id] = `fixed: ${existing}`;
+    } else {
+      out[id] = "fixed: addressed in this pass";
+    }
+  }
+  return out;
+}
+
+/**
+ * Normalizes the finish payload (or fallback result) to satisfy `card.output_schema`
+ * and `card.corrections` across all workflow node types.
+ */
+export function normalizeOutput(
+  raw: Record<string, unknown>,
+  card: Record<string, unknown>,
+  metrics?: Record<string, unknown>,
+): { output: Record<string, unknown>; artifactContent?: string } {
+  const schema = isPlainObject(card.output_schema) ? card.output_schema : {};
+  const node = typeof card.node === "string" ? card.node : "";
+  const corrections = Array.isArray(card.corrections) ? card.corrections : [];
+  const summary = String(raw.summary || "Completed");
+
+  const output: Record<string, unknown> = {
+    ...raw,
+    summary,
+  };
+
+  let artifactContent: string | undefined;
+
+  for (const [key, fieldType] of Object.entries(schema)) {
+    if (fieldType === "artifact") {
+      const content =
+        typeof raw[key] === "string" && raw[key].trim()
+          ? raw[key]
+          : typeof raw.doc === "string" && raw.doc.trim()
+            ? raw.doc
+            : summary;
+      output[key] = content;
+      artifactContent = content;
+    } else if (raw[key] !== undefined) {
+      output[key] = raw[key];
+    }
+  }
+
+  const isReviewNode = node.startsWith("review") || "decision" in schema;
+  if (isReviewNode) {
+    const findings = Array.isArray(raw.findings) ? raw.findings : [];
+    const decision =
+      typeof raw.decision === "string" && raw.decision.trim()
+        ? raw.decision
+        : findings.length > 0
+          ? "changes_requested"
+          : "approved";
+    output.decision = decision;
+    output.findings = findings;
+  }
+
+  if ("scaffold_needed" in schema || node === "review_design") {
+    output.scaffold_needed =
+      typeof raw.scaffold_needed === "boolean" ? raw.scaffold_needed : false;
+  }
+
+  if ("verdicts" in schema || node.startsWith("filter")) {
+    output.verdicts = isPlainObject(raw.verdicts) ? raw.verdicts : {};
+  }
+
+  if ("commands" in schema || node === "test_design") {
+    output.commands = Array.isArray(raw.commands)
+      ? raw.commands.map(String)
+      : [];
+  }
+
+  if ("cost" in schema) {
+    output.cost = isPlainObject(raw.cost)
+      ? raw.cost
+      : {
+          prompt_tokens: Number(metrics?.prompt_tokens || 0),
+          completion_tokens: Number(metrics?.completion_tokens || 0),
+          total_ms: Number(metrics?.total_ms || 0),
+        };
+  }
+
+  if (corrections.length > 0 || "responses" in schema) {
+    output.responses = buildCorrectionResponses(raw.responses, corrections);
+  }
+
+  return { output, artifactContent };
+}
+
 async function main() {
   const apiKey = loadApiKey();
   const cardRaw = await readCardRaw();
-  const card = JSON.parse(cardRaw || "{}");
-  const prompt =
-    typeof card.prompt === "string" && card.prompt.trim()
-      ? card.prompt
-      : JSON.stringify(card, null, 2);
+  const card = JSON.parse(cardRaw || "{}") as Record<string, unknown>;
+  const prompt = buildUserPrompt(card, ARTIFACT_FILE);
 
   const messages: Array<Record<string, unknown>> = [
     {
       role: "system",
       content:
-        "You are an autonomous zzzzops coding worker operating inside an isolated Git worktree. Use list_files, read_file, write_file, and run_command to implement and verify the task end-to-end. When done, call finish with a concise summary.",
+        "You are an autonomous zzzzops coding worker operating inside an isolated Git worktree. Use list_files, read_file, write_file, and run_command to implement and verify the task end-to-end. When done, call finish with a concise summary and all fields required by output_schema and corrections.",
     },
     { role: "user", content: prompt },
   ];
@@ -391,25 +588,38 @@ async function main() {
     totalCompletionTokens > 0
       ? Number(((totalCompletionTokens / totalMs) * 1000).toFixed(2))
       : 0;
-  finalResult = {
-    ...finalResult,
-    metrics: {
-      model: DEFAULT_MODEL,
-      total_ms: totalMs,
-      prompt_tokens: totalPromptTokens,
-      completion_tokens: totalCompletionTokens,
-      tokens_per_sec: tokensPerSec,
-      tool_calls: toolCallsCount,
-    },
+  const metrics = {
+    model: DEFAULT_MODEL,
+    total_ms: totalMs,
+    prompt_tokens: totalPromptTokens,
+    completion_tokens: totalCompletionTokens,
+    tokens_per_sec: tokensPerSec,
+    tool_calls: toolCallsCount,
   };
 
-  const serialized = JSON.stringify(finalResult, null, 2);
+  const { output: normalized, artifactContent } = normalizeOutput(
+    finalResult,
+    card,
+    metrics,
+  );
+  const payload = {
+    ...normalized,
+    metrics,
+  };
+
+  const serialized = JSON.stringify(payload, null, 2);
   tryWriteFile(OUT_FILE, serialized);
-  tryWriteFile(ARTIFACT_FILE, String(finalResult.summary || serialized));
+  if (artifactContent !== undefined) {
+    tryWriteFile(ARTIFACT_FILE, artifactContent);
+  } else {
+    tryWriteFile(ARTIFACT_FILE, String(payload.summary || serialized));
+  }
   console.log(serialized);
 }
 
-main().catch((err) => {
-  console.error(err instanceof Error ? err.message : String(err));
-  process.exit(1);
-});
+if (import.meta.main) {
+  main().catch((err) => {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  });
+}

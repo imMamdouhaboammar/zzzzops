@@ -97,10 +97,20 @@ export function createKeyProxy(options: KeyProxyOptions = {}): KeyProxyHandle {
             continue;
           }
 
+          const responseHeaders = new Headers(upstreamRes.headers);
+          for (const h of [
+            "content-encoding",
+            "content-length",
+            "transfer-encoding",
+            "connection",
+          ]) {
+            responseHeaders.delete(h);
+          }
+
           return new Response(upstreamRes.body, {
             status: upstreamRes.status,
             statusText: upstreamRes.statusText,
-            headers: upstreamRes.headers,
+            headers: responseHeaders,
           });
         } catch (err) {
           if (req.signal.aborted || attempt >= maxRetries) {

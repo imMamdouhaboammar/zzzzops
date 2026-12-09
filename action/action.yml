@@ -129,6 +129,7 @@ runs:
             done
           fi
         fi
+        sudo git config --system --add safe.directory '*'
 
     - name: Resolve GitHub token
       id: auth
@@ -226,6 +227,7 @@ runs:
         if ! git config user.email >/dev/null 2>&1; then
           git config user.email "zzzzops[bot]@users.noreply.github.com"
         fi
+        gh auth setup-git
         zzzzops ci-run --json --max-workers "${INPUT_MAX_WORKERS:-2}"
 
     - name: Stop NVIDIA key proxy

@@ -303,4 +303,46 @@ describe("key-proxy", () => {
     expect(parsed.summary).toBe("Implemented via proxy");
     expect(parsed.files_changed).toEqual(["hello.txt"]);
   });
+
+  test("strips_hop_by_hop_and_encoding_headers_on_gzip_upstream", async () => {
+    const payload = JSON.stringify({
+      id: "chatcmpl-gzip",
+      choices: [{ message: { role: "assistant", content: "decompressed ok" } }],
+    });
+    const compressed = Bun.gzipSync(Buffer.from(payload, "utf8"));
+
+    const upstream = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch() {
+        return new Response(compressed, {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+            "Content-Encoding": "gzip",
+            "Content-Length": String(compressed.byteLength),
+          },
+        });
+      },
+    });
+    activeServers.push(upstream);
+
+    const proxy = createKeyProxy({
+      apiKey: "nvapi-gzip-test",
+      upstreamBaseUrl: `http://127.0.0.1:${upstream.port}/v1`,
+    });
+    activeProxies.push(proxy);
+
+    const res = await fetch(`${proxy.baseUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messages: [{ role: "user", content: "hi" }] }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-encoding")).toBeNull();
+    const json = await res.json();
+    expect(json.id).toBe("chatcmpl-gzip");
+    expect(json.choices[0].message.content).toBe("decompressed ok");
+  });
 });
