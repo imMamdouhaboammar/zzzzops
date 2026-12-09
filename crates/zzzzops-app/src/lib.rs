@@ -91,6 +91,7 @@ impl AppState {
 /// Build the gateway HTTP router.
 pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
+        .route("/", get(setup::handle_index))
         .route("/health", get(handle_health))
         .route("/webhook", post(webhook::handle_webhook))
         .route("/token", post(oidc::handle_token))

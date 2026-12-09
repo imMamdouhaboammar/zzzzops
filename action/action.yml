@@ -170,11 +170,20 @@ runs:
       env:
         INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
         INPUT_APP_URL: ${{ inputs.app-url }}
+        ACTION_PATH: ${{ github.action_path }}
       run: |
         set -euo pipefail
+        TOKEN_FILE="${RUNNER_TEMP}/zzzzops-gh-token"
+        PID_FILE="${RUNNER_TEMP}/zzzzops-gh-refresher.pid"
+        LOG_FILE="${RUNNER_TEMP}/zzzzops-gh-refresher.log"
+        rm -f "${TOKEN_FILE}" "${PID_FILE}"
+
         if [ -n "${INPUT_GITHUB_TOKEN}" ]; then
+          printf '%s' "${INPUT_GITHUB_TOKEN}" > "${TOKEN_FILE}"
+          chmod 0600 "${TOKEN_FILE}"
           echo "::add-mask::${INPUT_GITHUB_TOKEN}"
           echo "token=${INPUT_GITHUB_TOKEN}" >> "${GITHUB_OUTPUT}"
+          echo "token_file=${TOKEN_FILE}" >> "${GITHUB_OUTPUT}"
           exit 0
         fi
 
@@ -183,19 +192,33 @@ runs:
           exit 1
         fi
 
-        SEP="?"
-        if [[ "${ACTIONS_ID_TOKEN_REQUEST_URL}" == *"?"* ]]; then
-          SEP="&"
+        ZZZOPS_GH_TOKEN_FILE="${TOKEN_FILE}" nohup bun run "${ACTION_PATH}/agent/gh-token-refresher.ts" </dev/null >"${LOG_FILE}" 2>&1 &
+        REF_PID=$!
+        echo "${REF_PID}" > "${PID_FILE}"
+
+        for _ in $(seq 1 150); do
+          if [ -s "${TOKEN_FILE}" ]; then
+            break
+          fi
+          if ! kill -0 "${REF_PID}" 2>/dev/null; then
+            cat "${LOG_FILE}" >&2 || true
+            echo "::error::GitHub token refresher exited prematurely"
+            exit 1
+          fi
+          sleep 0.2
+        done
+
+        if [ ! -s "${TOKEN_FILE}" ]; then
+          kill "${REF_PID}" 2>/dev/null || true
+          cat "${LOG_FILE}" >&2 || true
+          echo "::error::Timed out waiting for GitHub installation token"
+          exit 1
         fi
-        OIDC_JSON="$(curl -fsSL -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" "${ACTIONS_ID_TOKEN_REQUEST_URL}${SEP}audience=zzzzops-app")"
-        OIDC_JWT="$(printf '%s' "${OIDC_JSON}" | bun -e 'const d = JSON.parse(await Bun.stdin.text()); if (!d.value) process.exit(1); process.stdout.write(d.value);')"
 
-        APP_BASE="${INPUT_APP_URL%/}"
-        TOKEN_JSON="$(curl -fsSL -X POST -H "Authorization: Bearer ${OIDC_JWT}" "${APP_BASE}/token")"
-        TOKEN="$(printf '%s' "${TOKEN_JSON}" | bun -e 'const d = JSON.parse(await Bun.stdin.text()); if (!d.token) process.exit(1); process.stdout.write(d.token);')"
-
+        TOKEN="$(cat "${TOKEN_FILE}")"
         echo "::add-mask::${TOKEN}"
         echo "token=${TOKEN}" >> "${GITHUB_OUTPUT}"
+        echo "token_file=${TOKEN_FILE}" >> "${GITHUB_OUTPUT}"
 
     - name: Bootstrap project dependencies
       if: inputs.bootstrap-deps == 'true'
@@ -277,6 +300,7 @@ runs:
         ZZZOPS_NVIDIA_PARALLEL_SCRIPT: ${{ github.action_path }}/agent/nvp-agent.ts
         ZZZOPS_KEY_PRESENT: ${{ steps.proxy.outputs.key_present }}
         GH_TOKEN: ${{ steps.auth.outputs.token }}
+        ZZZOPS_GH_TOKEN_FILE: ${{ steps.auth.outputs.token_file }}
         INPUT_MAX_WORKERS: ${{ inputs.max-workers }}
       run: |
         set -euo pipefail
@@ -286,7 +310,11 @@ runs:
         if ! git config user.email >/dev/null 2>&1; then
           git config user.email "zzzzops[bot]@users.noreply.github.com"
         fi
-        gh auth setup-git
+        if [ -n "${ZZZOPS_GH_TOKEN_FILE:-}" ]; then
+          git config --global credential.helper '!f() { [ "$1" = get ] && printf "username=x-access-token\npassword=%s\n" "$(cat "'"${ZZZOPS_GH_TOKEN_FILE}"'")"; }; f'
+        else
+          gh auth setup-git
+        fi
         DEFAULT_BRANCH="${{ github.event.repository.default_branch }}"
         INTEGRATION_ARGS=()
         if [ -n "${DEFAULT_BRANCH}" ]; then
@@ -294,16 +322,18 @@ runs:
         fi
         zzzzops "${INTEGRATION_ARGS[@]}" ci-run --json --max-workers "${INPUT_MAX_WORKERS:-2}"
 
-    - name: Stop NVIDIA key proxy
+    - name: Stop background helpers
       if: always()
       shell: bash
       run: |
         set -euo pipefail
-        if [ -f "${RUNNER_TEMP}/zzzzops-proxy.pid" ]; then
-          PID="$(cat "${RUNNER_TEMP}/zzzzops-proxy.pid" || true)"
-          if [ -n "${PID}" ] && kill -0 "${PID}" 2>/dev/null; then
-            kill "${PID}" 2>/dev/null || true
+        for pidf in "${RUNNER_TEMP}/zzzzops-proxy.pid" "${RUNNER_TEMP}/zzzzops-gh-refresher.pid"; do
+          if [ -f "${pidf}" ]; then
+            PID="$(cat "${pidf}" || true)"
+            if [ -n "${PID}" ] && kill -0 "${PID}" 2>/dev/null; then
+              kill "${PID}" 2>/dev/null || true
+            fi
+            rm -f "${pidf}"
           fi
-          rm -f "${RUNNER_TEMP}/zzzzops-proxy.pid"
-        fi
-        rm -f "${RUNNER_TEMP}/zzzzops-proxy.port"
+        done
+        rm -f "${RUNNER_TEMP}/zzzzops-proxy.port" "${RUNNER_TEMP}/zzzzops-gh-token"

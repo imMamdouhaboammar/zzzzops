@@ -1,17 +1,54 @@
 <div align="center">
 
-# zzzzops
+<img src="assets/zzzzops-banner.svg" alt="zzzzops — Autonomous Git-Native Software Factory for GitHub Issues & PRs" width="100%" />
 
-**Git-native autonomous Rust Software Factory — single static binary, zero external database, 15-tool stdio MCP server.**
+<br />
 
-[![Version](https://img.shields.io/badge/version-0.2.0-0f172a?style=flat-square)](Cargo.toml)
-[![Rust](https://img.shields.io/badge/rust-edition%202021-b7410e?style=flat-square)](Cargo.toml)
-[![MCP](https://img.shields.io/badge/MCP-2024--11--05%20stdio-1d4ed8?style=flat-square)](src/mcp.rs)
-[![License](https://img.shields.io/badge/license-Apache--2.0-15803d?style=flat-square)](LICENSE)
+[![Install GitHub App](https://img.shields.io/badge/Install%20GitHub%20App-zzzzops-ff6a00?style=for-the-badge&logo=github)](https://github.com/apps/zzzzops)
+[![Release](https://img.shields.io/badge/version-v0.3.0-0f172a?style=for-the-badge)](https://github.com/imMamdouhaboammar/zzzzops/releases/tag/v0.3.0)
+[![Setup Page](https://img.shields.io/badge/Live%20Setup-zzzzops--app.fly.dev-1d4ed8?style=for-the-badge)](https://zzzzops-app.fly.dev)
+[![License](https://img.shields.io/badge/license-Apache--2.0-15803d?style=for-the-badge)](LICENSE)
+
+**Install on any GitHub repository. Open an Issue or PR. Wake up to a green, reviewed, merge-ready Pull Request — with the Merge button always left to you.**
 
 </div>
 
-`zzzzops` coordinates multi-agent software engineering workflows directly inside Git. Goals, worker leases, review artifacts, stacked branches, and release lines live in Git refs and isolated worktrees, backed by a deterministic DAG engine (`david-rzepa/zzzops` v3.1.0 core), an integrated changed-file **QualityLayer** (`src/quality/`), persistent **BM25 project memory** (`src/memory/`), bounded **stability guards** (`src/engine/stability.rs`), and a parallel **Factory Supervisor** (`src/factory/`).
+---
+
+## Why zzzzops?
+
+Most AI coding bots leave half-finished diffs or require hosting expensive external sandboxes. **`zzzzops`** runs **entirely inside your repository's own GitHub Actions runner** (free on public repositories) and coordinates multi-stage software engineering directly in Git refs:
+
+- **End-to-End Autonomous Delivery:** Turns any GitHub Issue into a designed, implemented, adversarially reviewed, tested, CI-verified Pull Request — and automatically repairs failing CI checks or merge conflicts on PRs.
+- **Never Auto-Merges:** Every goal parks at `approve_merge`. Maintainers always hold final approval and the Merge click.
+- **Any AI Provider (BYOK):** Plug in **NVIDIA Build**, **OpenAI / Codex**, **Anthropic Claude**, **OpenRouter**, **OpenCode**, **MiniMax**, **Kimi / Moonshot**, **DeepSeek**, **Google Gemini**, **Groq**, **Together**, **xAI**, or any custom OpenAI/Anthropic-compatible endpoint.
+- **Fully-Powered Repo-Aware Agent:** Automatically reads your `AGENTS.md`, `CLAUDE.md`, `.cursor/rules/*`, `.agents/skills/*/SKILL.md`, and project manifests (`package.json`, `Cargo.toml`, `pyproject.toml`, `go.mod`) before writing a single line of code, with surgical `edit_file`, `grep_search`, sliced `read_file`, and auto dependency bootstrapping.
+- **Zero-Trust Security by Design:**
+  - Untrusted code & LLM tool execution run as an isolated OS user (`zzzzops-sandbox`).
+  - Your API key **never** enters the agent's environment — it stays inside a localhost-only Key Proxy (`127.0.0.1`) that scrubs `*_API_KEY` from child processes.
+  - Scoped GitHub App installation tokens are minted via Actions OIDC (`https://zzzzops-app.fly.dev/token`, without `workflows` write permission) and auto-refreshed every 40 minutes for long-running tasks.
+- **Single Static Rust Binary + 15-Tool MCP Server:** Zero external database; all state, leases, reviews, and BM25 project memory live in Git.
+
+---
+
+## 60-Second GitHub App Quickstart
+
+1. **Install the GitHub App:** Visit [github.com/apps/zzzzops](https://github.com/apps/zzzzops) and select your repository.
+2. **Merge the Onboarding PR:** `zzzzops` automatically opens a `Set up zzzzops` PR adding `.github/workflows/zzzzops.yml` and `.zzzops/`.
+3. **Add Your API Key Secret:** In **Settings → Secrets and variables → Actions**, add `NVIDIA_API_KEY` (or your preferred provider's key).
+4. **Open an Issue or PR:** `zzzzops` picks it up automatically, runs the full engineering loop, posts a transparent QualityLayer status report, and leaves a clean, mergeable PR ready for your review.
+
+### Using Any AI Provider
+
+```yaml
+- uses: imMamdouhaboammar/zzzzops/action@v0.3.0
+  with:
+    provider: anthropic # nvidia (default) | openai | codex | anthropic | claude | openrouter | opencode | minimax | kimi | deepseek | gemini | groq | together | xai | custom
+    api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+    model: claude-sonnet-4-5 # optional override
+    # api-base-url: https://your-endpoint.example.com/v1  # for custom providers
+    # api-protocol: openai                                # openai | anthropic
+```
 
 ---
 

@@ -17,12 +17,21 @@ pub fn gh_bin() -> String {
 pub fn run_gh(dir: &Path, args: &[&str]) -> Result<String> {
     let bin = gh_bin();
     let start = Instant::now();
-    let output = Command::new(&bin)
-        .current_dir(dir)
+    let mut cmd = Command::new(&bin);
+    cmd.current_dir(dir)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Ok(token_file) = std::env::var("ZZZOPS_GH_TOKEN_FILE") {
+        if let Ok(fresh) = std::fs::read_to_string(token_file.trim()) {
+            let trimmed = fresh.trim();
+            if !trimmed.is_empty() {
+                cmd.env("GH_TOKEN", trimmed);
+            }
+        }
+    }
+    let output = cmd
         .output()
         .map_err(|e| Refused::new(ErrorCode::Environment, format!("failed running {bin}: {e}")))?;
     let rc = output.status.code().unwrap_or(-1);

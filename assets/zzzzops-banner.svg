@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 360" width="1280" height="360" role="img" aria-label="zzzzops — Autonomous Git-Native Software Factory">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#070A12"/>
+      <stop offset="60%" stop-color="#0D1322"/>
+      <stop offset="100%" stop-color="#14192C"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FF8A1F"/>
+      <stop offset="55%" stop-color="#FF5500"/>
+      <stop offset="100%" stop-color="#E11D48"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="18%" cy="50%" r="42%">
+      <stop offset="0%" stop-color="#FF6A00" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#070A12" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="1280" height="360" rx="24" fill="url(#bg)"/>
+  <rect x="2" y="2" width="1276" height="356" rx="22" fill="none" stroke="#1E293B" stroke-width="2"/>
+  <rect width="1280" height="360" rx="24" fill="url(#halo)"/>
+
+  <!-- Subtle grid dots -->
+  <g fill="#334155" opacity="0.35">
+    <circle cx="1120" cy="70" r="2"/><circle cx="1160" cy="70" r="2"/><circle cx="1200" cy="70" r="2"/>
+    <circle cx="1120" cy="110" r="2"/><circle cx="1160" cy="110" r="2"/><circle cx="1200" cy="110" r="2"/>
+    <circle cx="1120" cy="150" r="2"/><circle cx="1160" cy="150" r="2"/><circle cx="1200" cy="150" r="2"/>
+    <circle cx="1120" cy="210" r="2"/><circle cx="1160" cy="210" r="2"/><circle cx="1200" cy="210" r="2"/>
+    <circle cx="1120" cy="250" r="2"/><circle cx="1160" cy="250" r="2"/><circle cx="1200" cy="250" r="2"/>
+  </g>
+
+  <!-- Logo tile -->
+  <g transform="translate(88, 92)">
+    <rect width="176" height="176" rx="40" fill="#0B0F19" stroke="#263147" stroke-width="3"/>
+    <path d="M44 52 H132 L44 124 H132" fill="none" stroke="url(#accent)" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="44" cy="52" r="9" fill="#0B0F19" stroke="#FFB26B" stroke-width="4.5"/>
+    <circle cx="132" cy="52" r="9" fill="#0B0F19" stroke="#FF7A18" stroke-width="4.5"/>
+    <circle cx="44" cy="124" r="9" fill="#0B0F19" stroke="#FF5500" stroke-width="4.5"/>
+    <circle cx="132" cy="124" r="9" fill="#0B0F19" stroke="#FB7185" stroke-width="4.5"/>
+  </g>
+
+  <!-- Wordmark + Tagline -->
+  <text x="308" y="162" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="68" font-weight="800" letter-spacing="-2" fill="#F8FAFC">zzzzops</text>
+  <text x="310" y="210" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="24" font-weight="500" fill="#94A3B8">Autonomous Git-Native Software Factory for GitHub Issues &amp; PRs</text>
+
+  <!-- Feature pills -->
+  <g transform="translate(310, 240)" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="14" font-weight="600">
+    <rect x="0" y="0" width="182" height="34" rx="17" fill="#131C31" stroke="#334155"/>
+    <text x="91" y="22" text-anchor="middle" fill="#FDBA74">Any AI Provider</text>
+
+    <rect x="196" y="0" width="196" height="34" rx="17" fill="#131C31" stroke="#334155"/>
+    <text x="294" y="22" text-anchor="middle" fill="#86EFAC">Never Auto-Merges</text>
+
+    <rect x="406" y="0" width="212" height="34" rx="17" fill="#131C31" stroke="#334155"/>
+    <text x="512" y="22" text-anchor="middle" fill="#93C5FD">Runs in GitHub Actions</text>
+
+    <rect x="632" y="0" width="164" height="34" rx="17" fill="#131C31" stroke="#334155"/>
+    <text x="714" y="22" text-anchor="middle" fill="#E2E8F0">Zero-Trust BYOK</text>
+  </g>
+</svg>
