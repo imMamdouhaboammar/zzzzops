@@ -1,6 +1,7 @@
 //! Git-native storage, CAS commits, leases, worktrees, and `gh` wrapper.
 
 pub mod batch;
+pub mod ci_gate;
 pub mod gh;
 pub mod leases;
 pub mod runner;

@@ -46,6 +46,11 @@ fn setup_repo_with_fake_gh() -> (
     let fake_gh = tmp.path().join("fake-gh");
     let script = r#"#!/bin/sh
 if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
+  if echo "$*" | grep -q "mergeable"; then
+    HEAD_OID=$(git for-each-ref --format='%(objectname)' 'refs/heads/zzzops/pr/*' | head -n1)
+    echo "{\"mergeable\":\"MERGEABLE\",\"mergeStateStatus\":\"CLEAN\",\"headRefOid\":\"$HEAD_OID\",\"statusCheckRollup\":[]}"
+    exit 0
+  fi
   exit 1
 fi
 if [ "$1" = "pr" ] && [ "$2" = "create" ]; then

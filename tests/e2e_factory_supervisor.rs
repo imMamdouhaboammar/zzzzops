@@ -48,7 +48,14 @@ fn setup_factory_repo() -> (
     std::fs::write(
         &fake_gh,
         r#"#!/bin/sh
-if [ "$1" = "pr" ] && [ "$2" = "view" ]; then exit 1; fi
+if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
+  if echo "$*" | grep -q "mergeable"; then
+    HEAD_OID=$(git for-each-ref --format='%(objectname)' 'refs/heads/zzzops/pr/*' | head -n1)
+    echo "{\"mergeable\":\"MERGEABLE\",\"mergeStateStatus\":\"CLEAN\",\"headRefOid\":\"$HEAD_OID\",\"statusCheckRollup\":[]}"
+    exit 0
+  fi
+  exit 1
+fi
 if [ "$1" = "pr" ] && [ "$2" = "create" ]; then
   echo '{"number": 99, "url": "https://github.com/example/repo/pull/99"}'
   exit 0

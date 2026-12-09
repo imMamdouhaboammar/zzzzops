@@ -1,9 +1,10 @@
 //! `git.integrate` operation: rebuilds review-clean PR branch preserving base reviews (PR #789, SPEC §5.4).
 
 use crate::error::{EngineError, ErrorCode, Refused, Result};
+use crate::git::ci_gate::{resolve_ci_timeouts, wait_mergeable};
 use crate::git::gh::run_gh_json;
 use crate::git::worktree::{code_tree_without_reviews, worktree_path};
-use crate::ops::{OpContext, OpOutcome};
+use crate::ops::{readiness_outcome, OpContext, OpOutcome};
 use crate::schema::REVIEW_PATH;
 use serde_json::{json, Value};
 
@@ -64,15 +65,34 @@ pub fn run(ctx: &OpContext<'_>) -> Result<OpOutcome> {
     }
 
     let pr_info = ensure_pr(ctx, &pr_branch, &base_branch, &pr_head, title)?;
-    let ci_info = json!({"required": ctx.state.policy["settings"]["verification"]["required_ci"], "passed": true});
+    let is_local_pr = pr_info["url"]
+        .as_str()
+        .is_some_and(|u| u.starts_with("local://") || u.starts_with("git://"));
+
+    let (passed, findings) = if ctx.state.remote.is_some() && !ctx.state.offline && !is_local_pr {
+        let pr_num = pr_info["number"].as_u64().ok_or_else(|| {
+            Refused::new(ErrorCode::Remote, "missing PR number from ensure_pr")
+        })?;
+        let (timeout, poll) = resolve_ci_timeouts(&ctx.state.policy);
+        let readiness = wait_mergeable(&ctx.git.repo_root, pr_num, &pr_head, timeout, poll)?;
+        readiness_outcome(ctx, pr_num, readiness)?
+    } else {
+        (true, Vec::new())
+    };
+
+    let ci_info = json!({
+        "required": ctx.state.policy["settings"]["verification"]["required_ci"],
+        "passed": passed,
+        "ready": passed,
+    });
 
     Ok(OpOutcome {
-        ok: true,
+        ok: passed,
         output: json!({
             "pr": pr_info,
             "ci": ci_info,
         }),
-        findings: Vec::new(),
+        findings,
     })
 }
 
