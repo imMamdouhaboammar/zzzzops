@@ -54,7 +54,11 @@ pub fn run(ctx: &OpContext<'_>) -> Result<OpOutcome> {
         .update_ref_cas(&pr_ref, &pr_head, old_pr_tip.as_deref())?;
 
     if let Some(remote) = &ctx.state.remote {
-        let old_remote = old_pr_tip.as_deref().unwrap_or(crate::canon::ZERO_OID);
+        let remote_refs = ctx.git.ls_remote(remote, &pr_ref)?;
+        let old_remote = remote_refs
+            .get(&pr_ref)
+            .map(String::as_str)
+            .unwrap_or(crate::canon::ZERO_OID);
         ctx.git
             .push_cas(remote, &[(&pr_ref, &pr_head, old_remote)])?;
     }
