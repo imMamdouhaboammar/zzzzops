@@ -121,6 +121,7 @@ fn zrun(work: &Path, fake_gh: &Path, worker_script: &Path, args: &[&str]) -> (i3
 
 #[test]
 fn autonomous_factory_drives_full_goal_lifecycle_and_mcp_tools() {
+    let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (tmp, work, fake_gh, worker_script) = setup_factory_repo();
     assert_eq!(
         zrun(&work, &fake_gh, &worker_script, &["bootstrap", "--commit"]).0,
@@ -487,6 +488,10 @@ fn sandbox_user_wraps_with_sudo() {
         argv.contains(&"ZZZOPS_NODE=implement"),
         "missing ZZZOPS_NODE in {argv:?}"
     );
+    assert!(
+        !argv_raw.contains("ZZZOPS_SANDBOX_USER="),
+        "sandbox argv must not forward ZZZOPS_SANDBOX_USER:\n{argv_raw}"
+    );
     assert_eq!(&argv[argv.len() - 2..], &["echo", "hello"]);
 
     let sudo_env_raw = std::fs::read_to_string(&env_file).expect("fake sudo recorded env");
@@ -508,6 +513,37 @@ fn sandbox_user_wraps_with_sudo() {
             "sudo process env leaked {forbidden:?}:\n{sudo_env_raw}"
         );
     }
+
+    // Verify run_bounded_shell under ZZZOPS_SANDBOX_USER uses `sh -c` (not `sh -lc`)
+    // and preserves the PATH passed via `env -i`.
+    let shell_res = zzzzops::exec::run_bounded_shell("echo shell-ok", &opts).unwrap();
+    assert_eq!(
+        shell_res.exit_code,
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&shell_res.stderr)
+    );
+    let shell_argv_raw =
+        std::fs::read_to_string(&argv_file).expect("fake sudo recorded shell argv");
+    let shell_argv: Vec<&str> = shell_argv_raw.lines().collect();
+    let expected_path_arg = format!("PATH={new_path}");
+    assert_eq!(&shell_argv[..5], &["-n", "-u", "sbx", "env", "-i"]);
+    assert!(
+        shell_argv.contains(&expected_path_arg.as_str()),
+        "shell sandbox argv did not preserve PATH={new_path}: {shell_argv:?}"
+    );
+    assert!(
+        !shell_argv_raw.contains("ZZZOPS_SANDBOX_USER="),
+        "shell sandbox argv must not forward ZZZOPS_SANDBOX_USER:\n{shell_argv_raw}"
+    );
+    assert!(
+        !shell_argv.contains(&"-lc"),
+        "shell sandbox argv must not use login shell -lc: {shell_argv:?}"
+    );
+    assert_eq!(
+        &shell_argv[shell_argv.len() - 3..],
+        &["sh", "-c", "echo shell-ok"]
+    );
 }
 
 #[test]

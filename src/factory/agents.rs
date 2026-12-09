@@ -22,6 +22,28 @@ pub fn select_nvidia_model_for_card(card: &Value) -> &'static str {
     }
 }
 
+fn resolve_nvidia_parallel_model_with_env(
+    adapter: &AgentAdapter,
+    card: &Value,
+    env_model: Option<String>,
+) -> String {
+    adapter
+        .env
+        .get("NVIDIA_PARALLEL_MODEL")
+        .cloned()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| env_model.filter(|s| !s.trim().is_empty()))
+        .unwrap_or_else(|| select_nvidia_model_for_card(card).to_string())
+}
+
+fn resolve_nvidia_parallel_model(adapter: &AgentAdapter, card: &Value) -> String {
+    resolve_nvidia_parallel_model_with_env(
+        adapter,
+        card,
+        std::env::var("NVIDIA_PARALLEL_MODEL").ok(),
+    )
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OutputMode {
@@ -307,17 +329,7 @@ pub fn execute_adapter(
     ));
     env_pairs.push(("ZZZOPS_WORKTREE".into(), worktree.to_string_lossy().into()));
 
-    let selected_model = adapter
-        .env
-        .get("NVIDIA_PARALLEL_MODEL")
-        .cloned()
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| {
-            std::env::var("NVIDIA_PARALLEL_MODEL")
-                .ok()
-                .filter(|s| !s.trim().is_empty())
-        })
-        .unwrap_or_else(|| select_nvidia_model_for_card(card).to_string());
+    let selected_model = resolve_nvidia_parallel_model(adapter, card);
     env_pairs.retain(|(k, _)| k != "NVIDIA_PARALLEL_MODEL");
     env_pairs.push(("NVIDIA_PARALLEL_MODEL".into(), selected_model));
 
@@ -540,13 +552,7 @@ fn execute_nvidia_parallel_adapter(
         card["node"].as_str().unwrap_or("node"),
         card["attempt"].as_u64().unwrap_or(1)
     );
-    let model = adapter
-        .env
-        .get("NVIDIA_PARALLEL_MODEL")
-        .cloned()
-        .or_else(|| std::env::var("NVIDIA_PARALLEL_MODEL").ok())
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| select_nvidia_model_for_card(card).to_string());
+    let model = resolve_nvidia_parallel_model(adapter, card);
     let fallback_model = adapter
         .env
         .get("NVIDIA_PARALLEL_FALLBACK_MODEL")
@@ -879,5 +885,45 @@ console.log(JSON.stringify({
         let out = exec.output_json.expect("output json");
         assert_eq!(out["result"], "verified");
         assert_eq!(out["maxTokens"], 8192);
+    }
+
+    #[test]
+    fn resolve_nvidia_parallel_model_ignores_blank_adapter_override() {
+        let mut adapter = builtin_adapters().remove("nvidia-parallel").unwrap();
+        adapter
+            .env
+            .insert("NVIDIA_PARALLEL_MODEL".into(), "   ".into());
+
+        let arch_card = json!({"capability": "architectural"});
+        let impl_card = json!({"capability": "implementation"});
+
+        assert_eq!(
+            resolve_nvidia_parallel_model_with_env(&adapter, &arch_card, None),
+            ULTRA_NVIDIA_PARALLEL_MODEL
+        );
+        assert_eq!(
+            resolve_nvidia_parallel_model_with_env(&adapter, &impl_card, Some("  ".into())),
+            DEFAULT_NVIDIA_PARALLEL_MODEL
+        );
+        assert_eq!(
+            resolve_nvidia_parallel_model_with_env(
+                &adapter,
+                &impl_card,
+                Some("custom/model-from-env".into())
+            ),
+            "custom/model-from-env"
+        );
+
+        adapter
+            .env
+            .insert("NVIDIA_PARALLEL_MODEL".into(), "custom/adapter-model".into());
+        assert_eq!(
+            resolve_nvidia_parallel_model_with_env(
+                &adapter,
+                &impl_card,
+                Some("custom/model-from-env".into())
+            ),
+            "custom/adapter-model"
+        );
     }
 }

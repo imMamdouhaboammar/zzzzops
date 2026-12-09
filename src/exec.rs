@@ -31,10 +31,18 @@ fn is_scrubbed_env(name: &str) -> bool {
 }
 
 fn is_sandbox_allowlisted_env(name: &str) -> bool {
-    !is_scrubbed_env(name)
+    name != "ZZZOPS_SANDBOX_USER"
+        && !is_scrubbed_env(name)
         && (name.starts_with("ZZZOPS_")
             || name == "NVIDIA_BASE_URL"
             || name.starts_with("NVIDIA_PARALLEL_"))
+}
+
+fn sandbox_user() -> Option<String> {
+    std::env::var("ZZZOPS_SANDBOX_USER")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
 }
 
 #[derive(Debug, Clone)]
@@ -79,10 +87,7 @@ pub fn run_bounded_command(
     args: &[&str],
     opts: &BoundedExecOpts,
 ) -> Result<BoundedExecResult> {
-    let sandbox_user = std::env::var("ZZZOPS_SANDBOX_USER")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+    let sandbox_user = sandbox_user();
 
     let mut cmd = if let Some(ref user) = sandbox_user {
         let mut path_val = std::env::var("PATH")
@@ -268,7 +273,7 @@ pub fn run_bounded_command(
     })
 }
 
-/// Runs a shell command (`sh -lc` on Unix, `cmd /C` on Windows) with bounded execution limits.
+/// Runs a shell command (`sh -lc` on Unix, `sh -c` when `ZZZOPS_SANDBOX_USER` is set, `cmd /C` on Windows) with bounded execution limits.
 pub fn run_bounded_shell(command: &str, opts: &BoundedExecOpts) -> Result<BoundedExecResult> {
     #[cfg(windows)]
     {
@@ -276,7 +281,12 @@ pub fn run_bounded_shell(command: &str, opts: &BoundedExecOpts) -> Result<Bounde
     }
     #[cfg(not(windows))]
     {
-        run_bounded_command("sh", &["-lc", command], opts)
+        let flag = if sandbox_user().is_some() {
+            "-c"
+        } else {
+            "-lc"
+        };
+        run_bounded_command("sh", &[flag, command], opts)
     }
 }
 
