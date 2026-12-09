@@ -88,7 +88,9 @@ export function createKeyProxy(options: KeyProxyOptions = {}): KeyProxyHandle {
           });
 
           if (isRetryableStatus(upstreamRes.status) && attempt < maxRetries) {
-            await upstreamRes.body?.cancel().catch(() => {});
+            await upstreamRes.body?.cancel().catch((cancelErr) => {
+              console.error("key-proxy: failed to cancel retryable response body:", cancelErr);
+            });
             const cap = Math.min(maxDelayMs, baseDelayMs * 2 ** attempt);
             const delayMs = Math.floor(random() * cap);
             await sleep(delayMs);
