@@ -2,6 +2,7 @@
 
 use crate::canon::canonical_bytes;
 use crate::engine::frontier::NodeEval;
+use crate::engine::records::collect_filter_candidates;
 use crate::git::store::RepoState;
 use crate::memory::{store::search_memories, MemoryConfig};
 use crate::schema::workflow::Graph;
@@ -38,6 +39,7 @@ pub fn build_task_card(
 
     let lenses = collect_lenses(graph, doc, state, &ev.node);
     let memories = collect_memories(doc, state, &ev.node);
+    let candidates = collect_filter_candidates(doc, graph, &ev.node);
     let schema = output_schema(graph, &ev.node, ev.live_corrections.len());
     let commands = json!({
         "renew": format!("zzzzops renew {goal_id} {} --attempt {attempt}", ev.node),
@@ -58,6 +60,7 @@ pub fn build_task_card(
         "instructions": instructions,
         "inputs": ev.inputs,
         "lenses": lenses,
+        "candidates": candidates,
         "corrections": ev.live_corrections,
         "notes": ev.live_notes,
         "memories": memories,

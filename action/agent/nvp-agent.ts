@@ -787,6 +787,7 @@ export function buildUserPrompt(
 
   const contextFields: Array<[string, unknown]> = [
     ["Inputs", card.inputs],
+    ["Candidates", card.candidates],
     ["Corrections", card.corrections],
     ["Notes", card.notes],
     ["Instructions", card.instructions],

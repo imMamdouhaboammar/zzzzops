@@ -370,6 +370,28 @@ fn compute_review_ok(
     Ok(ok)
 }
 
+/// Collects open non-material findings from nodes filtered by `filter_node`.
+pub fn collect_filter_candidates(doc: &Value, graph: &Graph, filter_node: &str) -> Vec<Value> {
+    let mut cands = Vec::new();
+    let Some(records) = doc.get("records").and_then(Value::as_object) else {
+        return cands;
+    };
+    for (nid, rec) in records {
+        if graph.filter_of(nid) == Some(filter_node) {
+            if let Some(arr) = rec.get("findings").and_then(Value::as_array) {
+                for f in arr {
+                    if f.get("status").and_then(Value::as_str) == Some("open")
+                        && f.get("material").and_then(Value::as_bool) == Some(false)
+                    {
+                        cands.push(f.clone());
+                    }
+                }
+            }
+        }
+    }
+    cands
+}
+
 /// Validates filter node `verdicts` covering every non-material open candidate.
 pub fn validate_filter_verdicts(verdicts: &Map<String, Value>, candidates: &[Value]) -> Result<()> {
     for cand in candidates {
