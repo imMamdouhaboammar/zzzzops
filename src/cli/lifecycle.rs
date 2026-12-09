@@ -718,7 +718,10 @@ fn resolve_upstream_fixed_findings(
     let Some(records) = next_doc.get_mut("records").and_then(Value::as_object_mut) else {
         return;
     };
-    for carrier in &graph.order[..node_pos] {
+    for (pos, carrier) in graph.order.iter().enumerate() {
+        if pos >= node_pos && graph.is_review(carrier) {
+            continue;
+        }
         let Some(findings) = records
             .get_mut(carrier)
             .and_then(|rec| rec.get_mut("findings"))

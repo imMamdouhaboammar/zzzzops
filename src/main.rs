@@ -11,6 +11,10 @@ fn main() -> ExitCode {
             println!("{val}");
             ExitCode::SUCCESS
         }
+        Ok(CliOutput::JsonExit(val, code)) => {
+            println!("{val}");
+            ExitCode::from(code)
+        }
         Ok(CliOutput::Text(txt)) => {
             println!("{txt}");
             ExitCode::SUCCESS

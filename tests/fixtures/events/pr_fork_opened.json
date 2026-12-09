@@ -1,0 +1,32 @@
+{
+  "action": "opened",
+  "number": 7,
+  "pull_request": {
+    "number": 7,
+    "title": "Fix bug from fork",
+    "body": "Fixes edge case in parser.",
+    "html_url": "https://github.com/owner/repo/pull/7",
+    "labels": [],
+    "head": {
+      "ref": "fix-bug",
+      "sha": "2222222222222222222222222222222222222222",
+      "repo": {
+        "full_name": "contrib/repo",
+        "fork": true
+      }
+    },
+    "base": {
+      "ref": "main",
+      "repo": {
+        "full_name": "owner/repo"
+      }
+    }
+  },
+  "repository": {
+    "full_name": "owner/repo"
+  },
+  "sender": {
+    "login": "contrib",
+    "type": "User"
+  }
+}

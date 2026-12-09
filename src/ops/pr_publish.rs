@@ -51,15 +51,20 @@ pub fn run(ctx: &OpContext<'_>) -> Result<OpOutcome> {
         .map(String::from)
         .unwrap_or_else(|| format!("https://github.com/pull/{pr_number}"));
 
-    let new_head = implement_code_commit(ctx).unwrap_or(orig_head_sha);
+    let expected_remote_sha = ctx.doc["records"]["publish"]["output"]["pr"]["head_sha"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(orig_head_sha);
 
-    let has_code_change = new_head != orig_head_sha;
+    let new_head = implement_code_commit(ctx).unwrap_or(expected_remote_sha);
+
+    let has_code_change = new_head != expected_remote_sha;
 
     let (pub_number, pub_head_branch, pub_head_sha, pub_url, companion) = if !has_code_change {
         (
             pr_number,
             head_ref.to_string(),
-            orig_head_sha.to_string(),
+            expected_remote_sha.to_string(),
             orig_url,
             false,
         )
@@ -74,7 +79,7 @@ pub fn run(ctx: &OpContext<'_>) -> Result<OpOutcome> {
         }
         let target_ref = format!("refs/heads/{head_ref}");
         ctx.git
-            .push_cas(remote, &[(&target_ref, new_head, orig_head_sha)])?;
+            .push_cas(remote, &[(&target_ref, new_head, expected_remote_sha)])?;
         (
             pr_number,
             head_ref.to_string(),

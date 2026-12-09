@@ -313,15 +313,27 @@ fn load_policy_and_workflow(
     let wf_obj = objs.pop().flatten();
     let pol_obj = objs.pop().flatten();
 
-    let policy_bytes = pol_obj
-        .ok_or_else(|| {
+    let disk_policy = git.repo_root.join(".zzzops").join("POLICY.json");
+    let use_disk = pol_obj.is_none() && policy_ref_opt.is_none() && disk_policy.is_file();
+
+    let policy_bytes = if use_disk {
+        std::fs::read(&disk_policy).map_err(|e| {
             Refused::new(
-                ErrorCode::NotBootstrapped,
-                "repository is not bootstrapped: missing .zzzops/POLICY.json",
+                ErrorCode::PolicyInvalid,
+                format!("failed reading .zzzops/POLICY.json: {e}"),
             )
-            .with_hint("Run `zzzzops bootstrap --commit` to initialize .zzzops/")
         })?
-        .data;
+    } else {
+        pol_obj
+            .ok_or_else(|| {
+                Refused::new(
+                    ErrorCode::NotBootstrapped,
+                    "repository is not bootstrapped: missing .zzzops/POLICY.json",
+                )
+                .with_hint("Run `zzzzops bootstrap --commit` to initialize .zzzops/")
+            })?
+            .data
+    };
     let policy: Value = serde_json::from_slice(&policy_bytes).map_err(|e| {
         Refused::new(
             ErrorCode::PolicyInvalid,
@@ -364,9 +376,16 @@ fn load_policy_and_workflow(
         }
     }
 
-    let wf_bytes = wf_obj
-        .ok_or_else(|| Refused::new(ErrorCode::PolicyInvalid, "missing .zzzops/workflow.json"))?
-        .data;
+    let wf_bytes = if use_disk {
+        let disk_wf = git.repo_root.join(".zzzops").join("workflow.json");
+        std::fs::read(&disk_wf).map_err(|_| {
+            Refused::new(ErrorCode::PolicyInvalid, "missing .zzzops/workflow.json")
+        })?
+    } else {
+        wf_obj
+            .ok_or_else(|| Refused::new(ErrorCode::PolicyInvalid, "missing .zzzops/workflow.json"))?
+            .data
+    };
     let workflow: Value = serde_json::from_slice(&wf_bytes).map_err(|e| {
         Refused::new(
             ErrorCode::PolicyInvalid,
@@ -374,7 +393,11 @@ fn load_policy_and_workflow(
         )
     })?;
 
-    let (prompts, prompt_hashes) = load_prompts_from_rev(git, &target_rev)?;
+    let (prompts, prompt_hashes) = if use_disk {
+        load_prompts_from_disk(&git.repo_root)?
+    } else {
+        load_prompts_from_rev(git, &target_rev)?
+    };
     let wf_errs = validate_workflow(
         &workflow,
         Some(&policy),
@@ -537,6 +560,37 @@ fn load_prompts_from_rev(
         }
     }
 
+    Ok((prompts, hashes))
+}
+
+fn load_prompts_from_disk(
+    repo_root: &std::path::Path,
+) -> Result<(BTreeMap<String, String>, BTreeMap<String, String>)> {
+    let dir = repo_root.join(".zzzops").join("prompts");
+    let mut prompts = BTreeMap::new();
+    let mut hashes = BTreeMap::new();
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Ok((prompts, hashes));
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if let Ok(data) = std::fs::read(&path) {
+            hashes.insert(
+                name.to_string(),
+                format!("v1:sha256:{}", hash_bytes(&data)),
+            );
+            prompts.insert(
+                name.to_string(),
+                String::from_utf8_lossy(&data).to_string(),
+            );
+        }
+    }
     Ok((prompts, hashes))
 }
 

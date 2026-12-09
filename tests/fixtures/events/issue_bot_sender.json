@@ -1,0 +1,16 @@
+{
+  "action": "opened",
+  "issue": {
+    "number": 13,
+    "title": "Bot opened issue",
+    "body": "Automated notice",
+    "labels": []
+  },
+  "repository": {
+    "full_name": "owner/repo"
+  },
+  "sender": {
+    "login": "zzzzops[bot]",
+    "type": "Bot"
+  }
+}

@@ -33,6 +33,8 @@ pub struct FactoryOpts {
     pub holder_prefix: String,
     pub max_cycles: Option<u64>,
     pub stop_when_idle: bool,
+    pub goal_filter: Option<std::collections::BTreeSet<u64>>,
+    pub exclude_nodes: Vec<String>,
 }
 
 impl Default for FactoryOpts {
@@ -47,6 +49,8 @@ impl Default for FactoryOpts {
             holder_prefix: "factory".into(),
             max_cycles: None,
             stop_when_idle: false,
+            goal_filter: None,
+            exclude_nodes: Vec::new(),
         }
     }
 }
@@ -93,7 +97,7 @@ pub fn run_tick(
 ) -> Result<Value> {
     let (git, state, graphs) = load_repo_and_graphs(g, true)?;
     let now = read_now()?;
-    let portfolio = eval_portfolio(&state, &graphs, None)?;
+    let portfolio = eval_portfolio(&state, &graphs, opts.goal_filter.as_ref())?;
 
     if let Some(mass) = check_mass_expiry(&state.policy, &state, now) {
         let report = json!({
@@ -144,6 +148,9 @@ pub fn run_tick(
                 .unwrap_or("new")
                 .to_string();
             if opts.ops_only && kind != "op" {
+                return None;
+            }
+            if opts.exclude_nodes.iter().any(|ex| ex == &node) {
                 return None;
             }
             Some(DispatchAction {
@@ -335,7 +342,16 @@ pub fn run_tick(
 
     let dispatched = outcomes.len();
     let (_, after_state, after_graphs) = load_repo_and_graphs(g, false)?;
-    let after_portfolio = eval_portfolio(&after_state, &after_graphs, None)?;
+    let after_portfolio = eval_portfolio(&after_state, &after_graphs, opts.goal_filter.as_ref())?;
+    let eligible_remaining = after_portfolio
+        .actions
+        .iter()
+        .filter(|a| {
+            a.get("node")
+                .and_then(Value::as_str)
+                .is_none_or(|n| !opts.exclude_nodes.iter().any(|ex| ex == n))
+        })
+        .count();
     let after_now = read_now()?;
 
     let tick_report = json!({
@@ -349,7 +365,7 @@ pub fn run_tick(
         "failed": failed,
         "claim_errors": claim_errors,
         "outcomes": outcomes,
-        "eligible_remaining": after_portfolio.actions.len(),
+        "eligible_remaining": eligible_remaining,
         "needs_human": after_portfolio.needs_human.len(),
         "waiting": after_portfolio.waiting.len(),
         "running": after_portfolio.running.len(),
