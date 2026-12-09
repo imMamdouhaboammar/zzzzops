@@ -51,7 +51,9 @@ pub fn run(ctx: &OpContext<'_>) -> Result<OpOutcome> {
         .map(String::from)
         .unwrap_or_else(|| format!("https://github.com/pull/{pr_number}"));
 
-    let expected_remote_sha = ctx.doc["records"]["publish"]["output"]["pr"]["head_sha"]
+    let prev_pub = &ctx.doc["records"]["publish"]["output"];
+    let prev_companion = prev_pub["companion"].as_bool() == Some(true);
+    let expected_remote_sha = prev_pub["pr"]["head_sha"]
         .as_str()
         .filter(|s| !s.is_empty())
         .unwrap_or(orig_head_sha);
@@ -61,13 +63,34 @@ pub fn run(ctx: &OpContext<'_>) -> Result<OpOutcome> {
     let has_code_change = new_head != expected_remote_sha;
 
     let (pub_number, pub_head_branch, pub_head_sha, pub_url, companion) = if !has_code_change {
-        (
-            pr_number,
-            head_ref.to_string(),
-            expected_remote_sha.to_string(),
-            orig_url,
-            false,
-        )
+        if prev_companion {
+            let prev_pr = &prev_pub["pr"];
+            let comp_num = prev_pr["number"].as_u64().unwrap_or(pr_number);
+            let comp_branch = prev_pr["head_branch"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(head_ref)
+                .to_string();
+            let comp_sha = prev_pr["head_sha"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(expected_remote_sha)
+                .to_string();
+            let comp_url = prev_pr["url"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&orig_url)
+                .to_string();
+            (comp_num, comp_branch, comp_sha, comp_url, true)
+        } else {
+            (
+                pr_number,
+                head_ref.to_string(),
+                expected_remote_sha.to_string(),
+                orig_url,
+                false,
+            )
+        }
     } else if is_fork {
         publish_fork_companion(ctx, remote, pr_number, base_ref, new_head)?
     } else {

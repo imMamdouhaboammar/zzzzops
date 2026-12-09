@@ -133,7 +133,7 @@ fn ensure_pr(
     pr_head: &str,
     title: &str,
 ) -> Result<Value> {
-    if ctx.state.remote.is_none() {
+    if ctx.state.remote.is_none() || ctx.state.offline {
         return Ok(json!({
             "number": ctx.goal_id,
             "head_branch": pr_branch,
@@ -179,27 +179,12 @@ fn ensure_pr(
             "number,url",
         ],
     );
-    match created {
-        Ok(pr) => Ok(json!({
-            "number": pr["number"],
-            "head_branch": pr_branch,
-            "base_branch": base_branch,
-            "head_sha": pr_head,
-            "url": pr["url"],
-        })),
-        Err(e) => {
-            if std::env::var("ZZZOPS_GH_BIN").is_ok() {
-                Err(e)
-            } else {
-                // Local bare remote without GitHub host: record local PR metadata cleanly.
-                Ok(json!({
-                    "number": ctx.goal_id,
-                    "head_branch": pr_branch,
-                    "base_branch": base_branch,
-                    "head_sha": pr_head,
-                    "url": format!("git://remote/{pr_branch}"),
-                }))
-            }
-        }
-    }
+    let pr = created?;
+    Ok(json!({
+        "number": pr["number"],
+        "head_branch": pr_branch,
+        "base_branch": base_branch,
+        "head_sha": pr_head,
+        "url": pr["url"],
+    }))
 }

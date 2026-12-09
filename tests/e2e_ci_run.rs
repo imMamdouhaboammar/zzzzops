@@ -931,3 +931,188 @@ fn push_zzzops_refs_runs_even_when_gh_exit_step_fails() {
         );
     }
 }
+
+#[test]
+fn ci_run_push_cas_race_returns_needs_human() {
+    let (tmp, work, fake_gh, gh_state, _worker_script) = setup_repo(false);
+
+    // Create a PR branch on origin with an initial commit.
+    git(&work, &["checkout", "-b", "feat/race"]);
+    std::fs::write(work.join("fix.txt"), "v1\n").unwrap();
+    git(&work, &["add", "fix.txt"]);
+    git(&work, &["commit", "-m", "pr commit"]);
+    git(&work, &["push", "-u", "origin", "feat/race"]);
+    git(&work, &["push", "origin", "HEAD:refs/pull/77/head"]);
+    let pr_head = git(&work, &["rev-parse", "HEAD"]);
+    git(&work, &["checkout", "main"]);
+
+    // Worker updates fix.txt AND advances origin/feat/race behind push_cas's back.
+    let race_worker = tmp.path().join("race_worker.sh");
+    std::fs::write(
+        &race_worker,
+        r#"#!/bin/sh
+set -e
+case "$ZZZOPS_NODE" in
+  implement)
+    printf 'v2\n' > fix.txt
+    git add fix.txt
+    git commit -m "implement fix" >/dev/null
+    # Simulate someone else pushing to origin/feat/race concurrently.
+    TMP_CLONE=$(mktemp -d)
+    git clone --branch feat/race "$(git -C "$ZZZOPS_WORKTREE" remote get-url origin)" "$TMP_CLONE" >/dev/null 2>&1
+    git -C "$TMP_CLONE" config user.name "Other"
+    git -C "$TMP_CLONE" config user.email "other@example.com"
+    printf 'concurrent\n' > "$TMP_CLONE/other.txt"
+    git -C "$TMP_CLONE" add other.txt
+    git -C "$TMP_CLONE" commit -m "concurrent push" >/dev/null
+    git -C "$TMP_CLONE" push origin feat/race >/dev/null 2>&1
+    rm -rf "$TMP_CLONE"
+    printf '{"summary":"Implemented"}' > "$ZZZOPS_OUT_FILE"
+    ;;
+  filter_*)
+    printf '{"summary":"No findings","verdicts":{}}' > "$ZZZOPS_OUT_FILE"
+    ;;
+  *)
+    printf '{"decision":"approved","summary":"ok","findings":[]}' > "$ZZZOPS_OUT_FILE"
+    ;;
+esac
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&race_worker, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let pr_event = tmp.path().join("pr_race.json");
+    std::fs::write(
+        &pr_event,
+        serde_json::to_vec(&json!({
+            "action": "opened",
+            "sender": {"login": "alice", "type": "User"},
+            "pull_request": {
+                "number": 77,
+                "title": "Fix race",
+                "body": "Repair",
+                "head": {
+                    "sha": pr_head,
+                    "ref": "feat/race",
+                    "repo": {"full_name": "example/repo", "fork": false}
+                },
+                "base": {
+                    "ref": "main",
+                    "repo": {"full_name": "example/repo"}
+                },
+                "html_url": "https://github.com/example/repo/pull/77"
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let (rc, out, err) = run_ci(
+        &work,
+        &fake_gh,
+        &gh_state,
+        Some(&race_worker),
+        "pull_request_target",
+        &pr_event,
+        &[("ZZZOPS_KEY_PRESENT", "1")],
+        &["--adapter", "script"],
+    );
+    assert_eq!(
+        rc, 0,
+        "expected exit 0 (needs_human) on push_cas race, got rc={rc} out={out} err={err}"
+    );
+    assert_eq!(out["outcome"], "needs_human", "out={out}");
+    let reason = out["reason"].as_str().unwrap_or("");
+    assert!(
+        reason.contains("atomic push lost race"),
+        "expected atomic push lost race in reason, got: {reason}"
+    );
+}
+
+#[test]
+fn ci_run_command_retry_on_pr_without_goal_creates_pr_repair_goal() {
+    let (tmp, work, _fake_gh, gh_state, worker_script) = setup_repo(false);
+
+    git(&work, &["checkout", "-b", "feat/retry-pr"]);
+    std::fs::write(work.join("retry.txt"), "v1\n").unwrap();
+    git(&work, &["add", "retry.txt"]);
+    git(&work, &["commit", "-m", "pr retry commit"]);
+    git(&work, &["push", "-u", "origin", "feat/retry-pr"]);
+    git(&work, &["push", "origin", "HEAD:refs/pull/88/head"]);
+    let pr_head = git(&work, &["rev-parse", "HEAD"]);
+    git(&work, &["checkout", "main"]);
+
+    let custom_gh = tmp.path().join("fake-gh-pr-view");
+    std::fs::write(
+        &custom_gh,
+        format!(
+            r#"#!/usr/bin/env python3
+import json, os, subprocess, sys
+args = sys.argv[1:]
+if len(args) >= 2 and args[0] == "pr" and args[1] == "view":
+    joined = " ".join(args)
+    if "headRefName" in joined:
+        print(json.dumps({{
+            "number": 88,
+            "headRefOid": "{pr_head}",
+            "headRefName": "feat/retry-pr",
+            "baseRefName": "main",
+            "isCrossRepository": False,
+            "headRepositoryOwner": {{"login": "example"}},
+            "url": "https://github.com/example/repo/pull/88"
+        }}))
+        sys.exit(0)
+    if "mergeable" in joined:
+        out = subprocess.check_output(["git", "ls-remote", "origin", "refs/heads/feat/retry-pr"], text=True).strip()
+        oid = out.split()[0] if out else ""
+        print(json.dumps({{
+            "mergeable": "MERGEABLE",
+            "mergeStateStatus": "CLEAN",
+            "headRefOid": oid,
+            "statusCheckRollup": [{{"name": "ci/test", "status": "COMPLETED", "conclusion": "SUCCESS"}}]
+        }}))
+        sys.exit(0)
+sys.exit(0)
+"#
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&custom_gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let comment_event = tmp.path().join("pr_retry_comment.json");
+    std::fs::write(
+        &comment_event,
+        serde_json::to_vec(&json!({
+            "action": "created",
+            "sender": {"login": "alice", "type": "User"},
+            "issue": {
+                "number": 88,
+                "title": "Retry PR 88",
+                "body": "Please retry",
+                "user": {"login": "alice"},
+                "pull_request": {
+                    "html_url": "https://github.com/example/repo/pull/88"
+                }
+            },
+            "comment": {
+                "body": "/zzzzops retry"
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let (rc, out, err) = run_ci(
+        &work,
+        &custom_gh,
+        &gh_state,
+        Some(&worker_script),
+        "issue_comment",
+        &comment_event,
+        &[("ZZZOPS_KEY_PRESENT", "1")],
+        &["--adapter", "script"],
+    );
+    assert_eq!(rc, 0, "ci run failed: out={out} err={err}");
+    assert_eq!(out["outcome"], "ready_for_merge", "out={out}");
+    assert_eq!(out["goal"], 1, "expected new pr_repair goal 1, got {out}");
+}

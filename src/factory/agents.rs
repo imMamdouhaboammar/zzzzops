@@ -292,6 +292,10 @@ pub fn execute_adapter(
             format!("failed writing task card: {e}"),
         )
     })?;
+    #[cfg(unix)]
+    if crate::exec::sandbox_user().is_some() {
+        apply_sandbox_stage_permissions(stage.path(), &card_path)?;
+    }
 
     let mut env_pairs: Vec<(String, String)> = adapter
         .env
@@ -807,6 +811,24 @@ fn execute_openreview_adapter(
     })
 }
 
+#[cfg(unix)]
+fn apply_sandbox_stage_permissions(stage_dir: &Path, card_path: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(stage_dir, std::fs::Permissions::from_mode(0o777)).map_err(|e| {
+        Refused::new(
+            ErrorCode::Environment,
+            format!("failed setting sandbox staging dir permissions: {e}"),
+        )
+    })?;
+    std::fs::set_permissions(card_path, std::fs::Permissions::from_mode(0o644)).map_err(|e| {
+        Refused::new(
+            ErrorCode::Environment,
+            format!("failed setting sandbox card permissions: {e}"),
+        )
+    })?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -926,5 +948,26 @@ console.log(JSON.stringify({
             ),
             "custom/adapter-model"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sandbox_stage_permissions_allow_sandbox_user_rw() {
+        use std::os::unix::fs::PermissionsExt;
+        let stage = TempDir::new().unwrap();
+        let card_path = stage.path().join("card.json");
+        std::fs::write(&card_path, b"{}").unwrap();
+        std::fs::set_permissions(&card_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        apply_sandbox_stage_permissions(stage.path(), &card_path).unwrap();
+
+        let dir_mode = std::fs::metadata(stage.path())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        let card_mode = std::fs::metadata(&card_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(dir_mode, 0o777);
+        assert_eq!(card_mode, 0o644);
     }
 }

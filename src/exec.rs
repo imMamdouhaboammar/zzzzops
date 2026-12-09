@@ -38,7 +38,7 @@ fn is_sandbox_allowlisted_env(name: &str) -> bool {
             || name.starts_with("NVIDIA_PARALLEL_"))
 }
 
-fn sandbox_user() -> Option<String> {
+pub(crate) fn sandbox_user() -> Option<String> {
     std::env::var("ZZZOPS_SANDBOX_USER")
         .ok()
         .map(|s| s.trim().to_string())

@@ -470,6 +470,9 @@ fn run_single_agent_worker(
                 );
             }
             if let Some(out_val) = exec.output_json {
+                if let Err(err_msg) = commit_sandbox_worktree_changes(g, worker) {
+                    return abandon_worker(g, cas_lock, worker, &err_msg, exec.elapsed_ms);
+                }
                 return submit_or_abandon(
                     g,
                     cas_lock,
@@ -491,6 +494,39 @@ fn run_single_agent_worker(
         Ok(exec) => abandon_worker(g, cas_lock, worker, &exec.diagnostic, exec.elapsed_ms),
         Err(e) => abandon_worker(g, cas_lock, worker, &e.message, 0),
     }
+}
+
+fn commit_sandbox_worktree_changes(
+    g: &GlobalOpts,
+    worker: &ClaimedWorker,
+) -> std::result::Result<(), String> {
+    if crate::exec::sandbox_user().is_none() {
+        return Ok(());
+    }
+    let git = crate::cli::discover_git(g).map_err(|e| e.message)?;
+    let status = git
+        .run_in(&worker.worktree, &["status", "--porcelain"], None, &[])
+        .map_err(|e| e.message)?;
+    if status.rc != 0 {
+        return Err(format!("git status failed: {}", status.stderr.trim()));
+    }
+    if status.stdout.is_empty() {
+        return Ok(());
+    }
+    let add = git
+        .run_in(&worker.worktree, &["add", "-A"], None, &[])
+        .map_err(|e| e.message)?;
+    if add.rc != 0 {
+        return Err(format!("git add -A failed: {}", add.stderr.trim()));
+    }
+    let msg = format!("work: {} attempt {}", worker.node, worker.attempt);
+    let commit = git
+        .run_in(&worker.worktree, &["commit", "-m", &msg], None, &[])
+        .map_err(|e| e.message)?;
+    if commit.rc != 0 {
+        return Err(format!("git commit failed: {}", commit.stderr.trim()));
+    }
+    Ok(())
 }
 
 fn submit_or_abandon(

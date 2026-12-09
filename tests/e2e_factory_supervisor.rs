@@ -653,3 +653,113 @@ printf '{"model":"%s","api_key":"%s"}' "$NVIDIA_PARALLEL_MODEL" "$NVIDIA_API_KEY
         );
     }
 }
+
+#[test]
+fn sandbox_dirty_worktree_commits_before_submit() {
+    let (tmp, work, fake_gh, _worker_script) = setup_factory_repo();
+    assert_eq!(
+        zrun(
+            &work,
+            &fake_gh,
+            Path::new("/bin/true"),
+            &["bootstrap", "--commit"]
+        )
+        .0,
+        0
+    );
+    git(&work, &["push", "origin", "main"]);
+
+    let gf = tmp.path().join("goal_sandbox.json");
+    std::fs::write(
+        &gf,
+        serde_json::to_vec(&json!({
+            "title": "Sandbox dirty worktree commit",
+            "spec": "Verify orchestrator commits dirty worktree changes under ZZZOPS_SANDBOX_USER",
+            "skip": [
+                "approve_design",
+                "design",
+                "review_design",
+                "adversary_design",
+                "filter_design",
+                "test_design",
+                "review_tests"
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let (rc_new, new_out) = zrun(
+        &work,
+        &fake_gh,
+        Path::new("/bin/true"),
+        &["new", "--file", gf.to_str().unwrap()],
+    );
+    assert_eq!(rc_new, 0, "new failed: {new_out}");
+    let gid = new_out["goal"].as_u64().unwrap();
+
+    // Fake sudo that strips `-n -u <user>` and executes `env -i ... <cmd>`.
+    let bin_dir = tmp.path().join("sandbox-bin");
+    std::fs::create_dir_all(&bin_dir).unwrap();
+    let fake_sudo = bin_dir.join("sudo");
+    std::fs::write(&fake_sudo, "#!/bin/sh\nshift 3\nexec \"$@\"\n").unwrap();
+    std::fs::set_permissions(&fake_sudo, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    // Worker writes to worktree WITHOUT running git add/commit.
+    let sandbox_worker = tmp.path().join("sandbox_worker.sh");
+    std::fs::write(
+        &sandbox_worker,
+        r#"#!/bin/sh
+set -e
+printf 'hello sandbox\n' > app.txt
+printf '{"summary":"Implemented in sandbox"}' > "$ZZZOPS_OUT_FILE"
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&sandbox_worker, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let orig_path = std::env::var("PATH").unwrap_or_default();
+    let new_path = format!("{}:{orig_path}", bin_dir.display());
+    // Tick 1 runs `base`, Tick 2 runs `implement` under ZZZOPS_SANDBOX_USER.
+    let mut tick_val = json!({});
+    for _ in 0..2 {
+        let tick_out = Command::cargo_bin("zzzzops")
+            .unwrap()
+            .current_dir(&work)
+            .env("PATH", &new_path)
+            .env("ZZZOPS_SANDBOX_USER", "sbx")
+            .env("ZZZOPS_GH_BIN", &fake_gh)
+            .env("ZZZOPS_NOW", "1760003010")
+            .env("ZZZOPS_BUILTIN_SCANNERS_ONLY", "1")
+            .env("ZZZOPS_ADAPTER_CMD", &sandbox_worker)
+            .args(["factory", "tick", "--adapter", "script", "--json"])
+            .output()
+            .unwrap();
+        assert!(
+            tick_out.status.success(),
+            "tick failed: stdout={} stderr={}",
+            String::from_utf8_lossy(&tick_out.stdout),
+            String::from_utf8_lossy(&tick_out.stderr)
+        );
+        tick_val = serde_json::from_slice(&tick_out.stdout).expect("tick json");
+        assert_eq!(tick_val["ok"], true, "tick: {tick_val}");
+        assert_eq!(tick_val["succeeded"], 1, "tick: {tick_val}");
+    }
+
+    let (rc_show, show_out) = zrun(
+        &work,
+        &fake_gh,
+        Path::new("/bin/true"),
+        &["show", &gid.to_string(), "--json"],
+    );
+    assert_eq!(rc_show, 0, "show failed: {show_out}");
+    let commit = show_out["document"]["records"]["implement"]["output"]["code"]["commit"]
+        .as_str()
+        .unwrap_or_else(|| {
+            panic!("missing implement.output.code.commit; tick={tick_val} show={show_out}")
+        });
+    assert_eq!(commit.len(), 40, "expected 40-char sha, got {commit}");
+    assert_eq!(
+        git(&work, &["show", &format!("{commit}:app.txt")]),
+        "hello sandbox"
+    );
+}

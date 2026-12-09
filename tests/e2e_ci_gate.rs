@@ -1036,3 +1036,146 @@ fn integrate_readiness_timed_out_refuses_not_ready() {
     assert_eq!(out["ok"], false);
     assert_eq!(out["error"]["code"], "not_ready", "got: {out}");
 }
+
+#[test]
+fn pr_publish_multi_round_fork_without_code_change_gates_companion_pr() {
+    let (tmp, _bare, work) = setup_remote_and_clone();
+
+    // Create a fork PR branch & commit.
+    git(&work, &["checkout", "-b", "fork-pr-42"]);
+    std::fs::write(work.join("src/fork.txt"), "fork v1\n").unwrap();
+    git(&work, &["add", "src/fork.txt"]);
+    git(&work, &["commit", "-m", "fork pr commit"]);
+    let orig_sha = git(&work, &["rev-parse", "HEAD"]);
+    git(&work, &["push", "origin", "HEAD:refs/pull/42/head"]);
+    git(&work, &["checkout", "main"]);
+
+    let (gid, fixed_sha) = drive_pr_repair_through_tests(
+        &work,
+        None,
+        json!({
+            "number": 42,
+            "head_sha": orig_sha,
+            "head_repo": "contributor/repo",
+            "head_ref": "fork-pr-42",
+            "base_ref": "main",
+            "is_fork": true,
+            "url": "https://github.com/example/repo/pull/42"
+        }),
+        true,
+    );
+
+    // Round 1: fake_gh creates companion PR #555, but returns CI failing so publish fails and reopens.
+    let gh_calls = tmp.path().join("gh_calls.log");
+    let fake_gh_r1 = tmp.path().join("gh-fork-r1");
+    std::fs::write(
+        &fake_gh_r1,
+        format!(
+            r#"#!/bin/sh
+echo "$*" >> "{}"
+if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
+  if echo "$*" | grep -q "mergeable"; then
+    echo '{{"mergeable":"MERGEABLE","mergeStateStatus":"UNSTABLE","headRefOid":"{fixed_sha}","statusCheckRollup":[{{"name":"ci","status":"COMPLETED","conclusion":"FAILURE"}}]}}'
+    exit 0
+  fi
+  exit 1
+fi
+if [ "$1" = "pr" ] && [ "$2" = "create" ]; then
+  echo '{{"number": 555, "url": "https://github.com/example/repo/pull/555"}}'
+  exit 0
+fi
+exit 0
+"#,
+            gh_calls.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake_gh_r1, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let (rc_p1, out_p1) = zrun(
+        &work,
+        Some(&fake_gh_r1),
+        &["start", "--as", "agent:pub1", &gid.to_string(), "publish"],
+    );
+    assert_eq!(rc_p1, 0, "round 1 publish failed: {out_p1}");
+    assert_eq!(out_p1["op_ok"], false);
+
+    // Round 1 CI failure recorded a finding on `implement`, reopening the repair loop.
+    // Re-run implement (with NO code change) and review_impl, then run round 2 publish.
+    let (rc_show1, show1) = zrun(&work, None, &["show", &gid.to_string(), "--json"]);
+    assert_eq!(rc_show1, 0, "show1 failed: {show1}");
+    let finding_id = show1["document"]["records"]["publish"]["findings"][0]["id"]
+        .as_str()
+        .expect("publish finding id")
+        .to_string();
+
+    let (rc_imp2_start, imp2_start) = zrun(
+        &work,
+        None,
+        &["start", "--as", "agent:imp2", &gid.to_string(), "implement"],
+    );
+    assert_eq!(rc_imp2_start, 0, "start imp2 failed: {imp2_start}");
+    let imp2_out = tmp.path().join("imp2_out.json");
+    std::fs::write(
+        &imp2_out,
+        serde_json::to_vec(&json!({
+            "summary": "No code change needed",
+            "code": { "commit": fixed_sha },
+            "responses": { finding_id: "fixed: transient CI failure" }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let (rc_imp2_sub, imp2_sub) = zrun(
+        &work,
+        None,
+        &[
+            "submit",
+            "--attempt",
+            "2",
+            "--as",
+            "agent:imp2",
+            &gid.to_string(),
+            "implement",
+            "--output",
+            imp2_out.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(rc_imp2_sub, 0, "submit imp2 failed: {imp2_sub}");
+
+    // Round 2: no code change! fake_gh ONLY returns MERGEABLE for PR #555 (and errors for #42).
+    let gh_calls_r2 = tmp.path().join("gh_calls_r2.log");
+    let fake_gh_r2 = tmp.path().join("gh-fork-r2");
+    std::fs::write(
+        &fake_gh_r2,
+        format!(
+            r#"#!/bin/sh
+echo "$*" >> "{}"
+if [ "$1" = "pr" ] && [ "$2" = "view" ] && [ "$3" = "555" ]; then
+  echo '{{"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"{fixed_sha}","statusCheckRollup":[{{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}}]}}'
+  exit 0
+fi
+echo "unexpected pr view target: $*" >&2
+exit 1
+"#,
+            gh_calls_r2.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake_gh_r2, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let (rc_p2, out_p2) = zrun(
+        &work,
+        Some(&fake_gh_r2),
+        &["start", "--as", "agent:pub2", &gid.to_string(), "publish"],
+    );
+    assert_eq!(rc_p2, 0, "round 2 publish failed: {out_p2}");
+    assert_eq!(out_p2["op_ok"], true, "round 2 should pass: {out_p2}");
+
+    let (rc_show, show_out) = zrun(&work, None, &["show", &gid.to_string(), "--json"]);
+    assert_eq!(rc_show, 0, "show failed: {show_out}");
+    let pub_out = &show_out["document"]["records"]["publish"]["output"];
+    assert_eq!(pub_out["companion"], true, "pub_out={pub_out}");
+    assert_eq!(pub_out["pr"]["number"], 555, "pub_out={pub_out}");
+    assert_eq!(pub_out["pr"]["head_sha"], fixed_sha, "pub_out={pub_out}");
+}

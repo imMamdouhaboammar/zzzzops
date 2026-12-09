@@ -294,6 +294,7 @@ fn drive_goal(g: &GlobalOpts, args: &CiRunArgs, gid: u64) -> Result<DriveOutcome
                     .all(|n| n["node"].as_str() == Some("approve_merge"));
             if only_approve_merge
                 || (ge.needs_human.is_empty()
+                    && !ge.actions.is_empty()
                     && ge
                         .actions
                         .iter()
@@ -333,26 +334,37 @@ fn drive_goal(g: &GlobalOpts, args: &CiRunArgs, gid: u64) -> Result<DriveOutcome
                 });
             }
             repair_rounds += 1;
-            let _ = reset_node_failures(&git.repo_root, gid, &gate_node);
+            if let Err(e) = reset_node_failures(&git.repo_root, gid, &gate_node) {
+                eprintln!(
+                    "warning: reset_node_failures failed for G{gid} {gate_node}: {}",
+                    e.message
+                );
+            }
             if ge
                 .nodes
                 .get("implement")
                 .is_some_and(|n| n.start_reason != Some("reopened"))
             {
-                let _ = run_reopen(
+                if let Err(e) = run_reopen(
                     g,
                     ReopenArgs {
                         goal: gid.to_string(),
                         node: "implement".into(),
                         note: format!("ci_gate finding from {gate_node} attempt {attempt}"),
                     },
-                );
+                ) {
+                    eprintln!("warning: run_reopen failed for G{gid}: {}", e.message);
+                }
             }
         }
 
         let tick = run_tick(g, &opts, cycle, &shutdown)?;
         if let Some(err_msg) = first_tick_error(&tick) {
-            if err_msg.contains("pr head moved") || err_msg.contains("timed out") {
+            if err_msg.contains("pr head moved")
+                || err_msg.contains("timed out")
+                || err_msg.contains("atomic push lost race")
+                || err_msg.contains("claim_lost")
+            {
                 return Ok(DriveOutcome::NeedsHuman {
                     reason: err_msg.clone(),
                     failures: vec![err_msg],

@@ -1,12 +1,12 @@
 //! CI goal creation, superseded PR goal closing, spec truncation, and `refs/zzzops/*` syncing.
 
 use crate::canon::{iso, read_now, ZERO_OID};
-use crate::ci::event::CiEvent;
+use crate::ci::event::{CiEvent, PrLink};
 use crate::cli::decisions::{run_reopen, ReopenArgs};
 use crate::cli::lifecycle::{run_new, NewArgs};
 use crate::cli::{discover_git, load_repo_and_graphs, GlobalOpts};
 use crate::error::{ErrorCode, Refused, Result};
-use crate::git::gh::run_gh;
+use crate::git::gh::{run_gh, run_gh_json};
 use crate::git::store::{
     delete_lease_cas, find_request_key, is_offline, resolve_remote, write_goal_cas,
 };
@@ -58,8 +58,14 @@ pub fn ensure_goal_for_event(
             if let Some(&gid) = find_request_key(&fresh_state.goals, &req_key).first() {
                 return Ok(Some(gid));
             }
-            let pr_title = payload["pull_request"]["title"].as_str().unwrap_or("");
-            let pr_body = payload["pull_request"]["body"].as_str().unwrap_or("");
+            let pr_title = payload["pull_request"]["title"]
+                .as_str()
+                .or_else(|| payload["issue"]["title"].as_str())
+                .unwrap_or("");
+            let pr_body = payload["pull_request"]["body"]
+                .as_str()
+                .or_else(|| payload["issue"]["body"].as_str())
+                .unwrap_or("");
             let safe_title = sanitize_title(pr_title, pr.number, "Repair PR");
             let raw_spec = if pr_body.trim().is_empty() {
                 format!(
@@ -104,17 +110,24 @@ pub fn ensure_goal_for_event(
                         .and_then(|r| r.get("implement"))
                         .is_some()
                 {
-                    let _ = run_reopen(
+                    if let Err(e) = run_reopen(
                         g,
                         ReopenArgs {
                             goal: gid.to_string(),
                             node: "implement".into(),
                             note: format!("CI command: /zzzzops {text}"),
                         },
-                    );
+                    ) {
+                        eprintln!("warning: run_reopen failed for G{gid}: {}", e.message);
+                    }
                 }
                 return Ok(Some(gid));
             }
+            let cmd_word = text
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase();
             if !is_pr {
                 if let Some(issue) = payload.get("issue") {
                     let title = issue["title"].as_str().unwrap_or("");
@@ -127,6 +140,66 @@ pub fn ensure_goal_for_event(
                         author: author.to_string(),
                     };
                     return ensure_goal_for_event(g, &synthetic, payload);
+                }
+            } else if matches!(cmd_word.as_str(), "retry" | "repair" | "run")
+                && !state.offline
+                && state.remote.is_some()
+            {
+                let num_str = number.to_string();
+                match run_gh_json(
+                    &_git.repo_root,
+                    &[
+                        "pr",
+                        "view",
+                        &num_str,
+                        "--json",
+                        "number,headRefOid,headRefName,baseRefName,isCrossRepository,headRepositoryOwner",
+                    ],
+                ) {
+                    Ok(pr_json) => {
+                        let head_sha = pr_json["headRefOid"].as_str().unwrap_or("").to_string();
+                        if !head_sha.is_empty() {
+                            let head_ref =
+                                pr_json["headRefName"].as_str().unwrap_or("").to_string();
+                            let base_ref =
+                                pr_json["baseRefName"].as_str().unwrap_or("").to_string();
+                            let is_fork =
+                                pr_json["isCrossRepository"].as_bool().unwrap_or(false);
+                            let head_repo = pr_json["headRepositoryOwner"]["login"]
+                                .as_str()
+                                .or_else(|| pr_json["headRepositoryOwner"].as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            let url = pr_json["url"]
+                                .as_str()
+                                .or_else(|| payload["issue"]["pull_request"]["html_url"].as_str())
+                                .map(String::from);
+                            let author = payload["sender"]["login"]
+                                .as_str()
+                                .or_else(|| payload["issue"]["user"]["login"].as_str())
+                                .unwrap_or("user")
+                                .to_string();
+                            let synthetic = CiEvent::PrUpdated {
+                                pr: PrLink {
+                                    number: pr_json["number"].as_u64().unwrap_or(*number),
+                                    head_sha,
+                                    head_repo,
+                                    head_ref,
+                                    base_ref,
+                                    is_fork,
+                                    url,
+                                },
+                                author,
+                            };
+                            return ensure_goal_for_event(g, &synthetic, payload);
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!(
+                            "warning: gh pr view #{number} failed for /zzzzops {cmd_word}: {}",
+                            e.message
+                        );
+                    }
                 }
             }
             Ok(None)
