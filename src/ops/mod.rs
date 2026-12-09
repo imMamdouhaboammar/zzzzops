@@ -106,6 +106,23 @@ pub fn make_op_finding(
     })
 }
 
+/// Returns the implementation commit SHA from `records.implement.output.code.commit`
+/// or `eval.inputs.code.commit`, or refuses with `NotReady` if missing.
+pub fn implement_code_commit<'a>(ctx: &'a OpContext<'_>) -> Result<&'a str> {
+    ctx.doc["records"]["implement"]["output"]["code"]["commit"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            ctx.eval
+                .inputs
+                .get("code")
+                .and_then(|c| c.get("commit"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+        })
+        .ok_or_else(|| Refused::new(ErrorCode::NotReady, "missing implement.code.commit"))
+}
+
 /// Maps `MergeReadiness` into `(ready, findings)` or returns `Refused` for `HeadMoved`/`TimedOut`.
 pub fn readiness_outcome(
     ctx: &OpContext<'_>,

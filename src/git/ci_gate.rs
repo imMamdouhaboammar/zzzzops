@@ -87,16 +87,14 @@ pub fn wait_mergeable(
 }
 
 fn evaluate_pr_status(val: &Value, expected_head: &str) -> Option<MergeReadiness> {
-    if let Some(now_head) = val
+    let now_head = val
         .get("headRefOid")
         .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    {
-        if now_head != expected_head {
-            return Some(MergeReadiness::HeadMoved {
-                now: now_head.to_string(),
-            });
-        }
+        .filter(|s| !s.is_empty())?;
+    if now_head != expected_head {
+        return Some(MergeReadiness::HeadMoved {
+            now: now_head.to_string(),
+        });
     }
 
     let mergeable = val
@@ -153,12 +151,17 @@ fn inspect_rollup(rollup: Option<&Value>) -> (Vec<String>, bool) {
         if let Some(ref c) = conclusion {
             if matches!(
                 c.as_str(),
-                "FAILURE" | "TIMED_OUT" | "CANCELLED" | "ACTION_REQUIRED"
+                "FAILURE"
+                    | "TIMED_OUT"
+                    | "CANCELLED"
+                    | "ACTION_REQUIRED"
+                    | "STARTUP_FAILURE"
+                    | "ERROR"
             ) {
                 failed.push(name);
                 continue;
             }
-            if c == "PENDING" {
+            if matches!(c.as_str(), "PENDING" | "EXPECTED" | "") {
                 has_pending = true;
                 continue;
             }
@@ -178,4 +181,59 @@ fn inspect_rollup(rollup: Option<&Value>) -> (Vec<String>, bool) {
     }
 
     (failed, has_pending)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn evaluate_returns_none_when_head_ref_oid_missing_null_or_empty() {
+        let expected = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        for val in [
+            json!({"mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "statusCheckRollup": []}),
+            json!({"mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "headRefOid": null, "statusCheckRollup": []}),
+            json!({"mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "headRefOid": "", "statusCheckRollup": []}),
+        ] {
+            assert_eq!(evaluate_pr_status(&val, expected), None);
+        }
+    }
+
+    #[test]
+    fn inspect_rollup_treats_startup_failure_and_status_error_as_failed() {
+        let head = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let val = json!({
+            "mergeable": "MERGEABLE",
+            "mergeStateStatus": "UNSTABLE",
+            "headRefOid": head,
+            "statusCheckRollup": [
+                {"name": "workflow-boot", "status": "COMPLETED", "conclusion": "STARTUP_FAILURE"},
+                {"context": "legacy/ci", "state": "ERROR"}
+            ]
+        });
+        assert_eq!(
+            evaluate_pr_status(&val, head),
+            Some(MergeReadiness::ChecksFailed(vec![
+                "workflow-boot".to_string(),
+                "legacy/ci".to_string(),
+            ]))
+        );
+    }
+
+    #[test]
+    fn inspect_rollup_treats_status_expected_and_empty_as_pending() {
+        let head = "cccccccccccccccccccccccccccccccccccccccc";
+        for state in ["EXPECTED", "PENDING", ""] {
+            let val = json!({
+                "mergeable": "MERGEABLE",
+                "mergeStateStatus": "CLEAN",
+                "headRefOid": head,
+                "statusCheckRollup": [
+                    {"context": "legacy/ci", "state": state}
+                ]
+            });
+            assert_eq!(evaluate_pr_status(&val, head), None);
+        }
+    }
 }

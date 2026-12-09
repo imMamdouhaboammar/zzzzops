@@ -4,7 +4,7 @@ use crate::error::{EngineError, ErrorCode, Refused, Result};
 use crate::git::ci_gate::{resolve_ci_timeouts, wait_mergeable};
 use crate::git::gh::run_gh_json;
 use crate::git::worktree::{code_tree_without_reviews, worktree_path};
-use crate::ops::{readiness_outcome, OpContext, OpOutcome};
+use crate::ops::{implement_code_commit, readiness_outcome, OpContext, OpOutcome};
 use crate::schema::REVIEW_PATH;
 use serde_json::{json, Value};
 
@@ -30,16 +30,7 @@ pub fn run(ctx: &OpContext<'_>) -> Result<OpOutcome> {
         .or_else(|| base_out["base_commit"].as_str())
         .unwrap_or(&ctx.state.integration_tip)
         .to_string();
-    let code_commit = ctx.doc["records"]["implement"]["output"]["code"]["commit"]
-        .as_str()
-        .or_else(|| {
-            ctx.eval
-                .inputs
-                .get("code")
-                .and_then(|c| c.get("commit"))
-                .and_then(Value::as_str)
-        })
-        .ok_or_else(|| Refused::new(ErrorCode::NotReady, "missing implement.code.commit"))?;
+    let code_commit = implement_code_commit(ctx)?;
 
     let clean_tree = code_tree_without_reviews(ctx.git, code_commit)?;
     let final_tree = preserve_base_review_subtree(ctx, &base_commit, &clean_tree)?;

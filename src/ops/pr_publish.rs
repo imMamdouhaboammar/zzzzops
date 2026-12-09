@@ -4,7 +4,7 @@ use crate::canon::ZERO_OID;
 use crate::error::{ErrorCode, Refused, Result};
 use crate::git::ci_gate::{resolve_ci_timeouts, wait_mergeable};
 use crate::git::gh::{run_gh, run_gh_json};
-use crate::ops::{readiness_outcome, OpContext, OpOutcome};
+use crate::ops::{implement_code_commit, readiness_outcome, OpContext, OpOutcome};
 use serde_json::{json, Value};
 
 pub fn run(ctx: &OpContext<'_>) -> Result<OpOutcome> {
@@ -51,16 +51,7 @@ pub fn run(ctx: &OpContext<'_>) -> Result<OpOutcome> {
         .map(String::from)
         .unwrap_or_else(|| format!("https://github.com/pull/{pr_number}"));
 
-    let new_head = ctx.doc["records"]["implement"]["output"]["code"]["commit"]
-        .as_str()
-        .or_else(|| {
-            ctx.eval
-                .inputs
-                .get("code")
-                .and_then(|c| c.get("commit"))
-                .and_then(Value::as_str)
-        })
-        .unwrap_or(orig_head_sha);
+    let new_head = implement_code_commit(ctx).unwrap_or(orig_head_sha);
 
     let has_code_change = new_head != orig_head_sha;
 
