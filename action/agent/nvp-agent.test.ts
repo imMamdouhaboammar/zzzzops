@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildUserPrompt, normalizeOutput } from "./nvp-agent.ts";
+import { buildUserPrompt, normalizeOutput, sanitizeCanonicalJson } from "./nvp-agent.ts";
 
 const activeServers: Array<{ stop: (closeActive?: boolean) => void }> = [];
 const tempDirs: string[] = [];
@@ -267,5 +267,19 @@ describe("nvp-agent", () => {
       "/tmp/fallback.md",
     );
     expect(promptText).toContain("/tmp/a.md");
+  });
+
+  test("sanitizeCanonicalJson_eliminates_floats_recursively", () => {
+    const cleaned = sanitizeCanonicalJson({
+      summary: "ok",
+      metrics: { tokens_per_sec: 84.37, total_ms: 1200.4, bad: Number.NaN },
+      nested: [1.6, { usd: 0.02 }],
+    });
+    expect(cleaned).toEqual({
+      summary: "ok",
+      metrics: { tokens_per_sec: 84, total_ms: 1200, bad: 0 },
+      nested: [2, { usd: 0 }],
+    });
+    expect(JSON.stringify(cleaned)).not.toMatch(/\d+\.\d+/);
   });
 });

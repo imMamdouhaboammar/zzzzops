@@ -434,6 +434,26 @@ function buildCorrectionResponses(
  * Normalizes the finish payload (or fallback result) to satisfy `card.output_schema`
  * and `card.corrections` across all workflow node types.
  */
+export function sanitizeCanonicalJson(value: unknown): unknown {
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return 0;
+    return Math.round(value);
+  }
+  if (Array.isArray(value)) {
+    return value.map(sanitizeCanonicalJson);
+  }
+  if (isPlainObject(value)) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (v !== undefined) {
+        out[k] = sanitizeCanonicalJson(v);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
 export function normalizeOutput(
   raw: Record<string, unknown>,
   card: Record<string, unknown>,
@@ -586,15 +606,15 @@ async function main() {
   const totalMs = Math.max(1, Date.now() - startedAt);
   const tokensPerSec =
     totalCompletionTokens > 0
-      ? Number(((totalCompletionTokens / totalMs) * 1000).toFixed(2))
+      ? Math.round((totalCompletionTokens * 1000) / totalMs)
       : 0;
   const metrics = {
     model: DEFAULT_MODEL,
-    total_ms: totalMs,
-    prompt_tokens: totalPromptTokens,
-    completion_tokens: totalCompletionTokens,
+    total_ms: Math.round(totalMs),
+    prompt_tokens: Math.round(totalPromptTokens),
+    completion_tokens: Math.round(totalCompletionTokens),
     tokens_per_sec: tokensPerSec,
-    tool_calls: toolCallsCount,
+    tool_calls: Math.round(toolCallsCount),
   };
 
   const { output: normalized, artifactContent } = normalizeOutput(
@@ -602,10 +622,10 @@ async function main() {
     card,
     metrics,
   );
-  const payload = {
+  const payload = sanitizeCanonicalJson({
     ...normalized,
     metrics,
-  };
+  }) as Record<string, unknown>;
 
   const serialized = JSON.stringify(payload, null, 2);
   tryWriteFile(OUT_FILE, serialized);
