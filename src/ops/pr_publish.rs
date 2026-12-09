@@ -140,7 +140,10 @@ fn publish_fork_companion(
 
     let (comp_num, comp_url) = if let Ok(pr) = existing {
         let num = pr["number"].as_u64().ok_or_else(|| {
-            Refused::new(ErrorCode::Remote, "companion PR missing number in gh output")
+            Refused::new(
+                ErrorCode::Remote,
+                "companion PR missing number in gh output",
+            )
         })?;
         let url = pr["url"].as_str().unwrap_or("").to_string();
         (num, url)

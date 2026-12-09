@@ -279,9 +279,7 @@ fn map_github_error(repo: &str, err: GitHubError) -> ProblemDetails {
         GitHubError::InvalidRepository(r) => {
             ProblemDetails::bad_request(format!("invalid repository claim '{r}'"))
         }
-        GitHubError::InvalidPath(p) => {
-            ProblemDetails::bad_request(format!("invalid path '{p}'"))
-        }
+        GitHubError::InvalidPath(p) => ProblemDetails::bad_request(format!("invalid path '{p}'")),
         GitHubError::InvalidPrivateKey(_) | GitHubError::JwtSign(_) => {
             eprintln!("github: app signing error: {err}");
             ProblemDetails::internal_error("failed to authenticate as GitHub App")

@@ -61,9 +61,9 @@ pub fn run(ctx: &OpContext<'_>) -> Result<OpOutcome> {
         .is_some_and(|u| u.starts_with("local://") || u.starts_with("git://"));
 
     let (passed, findings) = if ctx.state.remote.is_some() && !ctx.state.offline && !is_local_pr {
-        let pr_num = pr_info["number"].as_u64().ok_or_else(|| {
-            Refused::new(ErrorCode::Remote, "missing PR number from ensure_pr")
-        })?;
+        let pr_num = pr_info["number"]
+            .as_u64()
+            .ok_or_else(|| Refused::new(ErrorCode::Remote, "missing PR number from ensure_pr"))?;
         let (timeout, poll) = resolve_ci_timeouts(&ctx.state.policy);
         let readiness = wait_mergeable(&ctx.git.repo_root, pr_num, &pr_head, timeout, poll)?;
         readiness_outcome(ctx, pr_num, readiness)?

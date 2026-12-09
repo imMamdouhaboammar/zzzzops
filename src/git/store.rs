@@ -378,9 +378,8 @@ fn load_policy_and_workflow(
 
     let wf_bytes = if use_disk {
         let disk_wf = git.repo_root.join(".zzzops").join("workflow.json");
-        std::fs::read(&disk_wf).map_err(|_| {
-            Refused::new(ErrorCode::PolicyInvalid, "missing .zzzops/workflow.json")
-        })?
+        std::fs::read(&disk_wf)
+            .map_err(|_| Refused::new(ErrorCode::PolicyInvalid, "missing .zzzops/workflow.json"))?
     } else {
         wf_obj
             .ok_or_else(|| Refused::new(ErrorCode::PolicyInvalid, "missing .zzzops/workflow.json"))?
@@ -581,14 +580,8 @@ fn load_prompts_from_disk(
             continue;
         };
         if let Ok(data) = std::fs::read(&path) {
-            hashes.insert(
-                name.to_string(),
-                format!("v1:sha256:{}", hash_bytes(&data)),
-            );
-            prompts.insert(
-                name.to_string(),
-                String::from_utf8_lossy(&data).to_string(),
-            );
+            hashes.insert(name.to_string(), format!("v1:sha256:{}", hash_bytes(&data)));
+            prompts.insert(name.to_string(), String::from_utf8_lossy(&data).to_string());
         }
     }
     Ok((prompts, hashes))

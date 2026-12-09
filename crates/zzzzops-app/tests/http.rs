@@ -89,7 +89,10 @@ impl RsaKeypair {
 }
 
 fn trim_leading_zeros(bytes: &[u8]) -> &[u8] {
-    let first_non_zero = bytes.iter().position(|&b| b != 0).unwrap_or(bytes.len() - 1);
+    let first_non_zero = bytes
+        .iter()
+        .position(|&b| b != 0)
+        .unwrap_or(bytes.len() - 1);
     &bytes[first_non_zero..]
 }
 
@@ -346,7 +349,10 @@ async fn webhook_rejects_bad_signature_401() {
             Request::builder()
                 .method(Method::POST)
                 .uri("/webhook")
-                .header("X-Hub-Signature-256", "sha256=0000000000000000000000000000000000000000000000000000000000000000")
+                .header(
+                    "X-Hub-Signature-256",
+                    "sha256=0000000000000000000000000000000000000000000000000000000000000000",
+                )
                 .header("X-GitHub-Event", "installation")
                 .header("X-GitHub-Delivery", "deliv-bad-sig")
                 .body(Body::from(payload.as_slice()))
@@ -431,7 +437,11 @@ async fn webhook_duplicate_delivery_is_noop() {
     assert_eq!(second.status(), StatusCode::OK);
     let body = read_json_body(second).await;
     assert_eq!(body, json!({"duplicate": true}));
-    assert_eq!(dispatcher.recorded().len(), 1, "duplicate delivery must not re-dispatch");
+    assert_eq!(
+        dispatcher.recorded().len(),
+        1,
+        "duplicate delivery must not re-dispatch"
+    );
 }
 
 #[tokio::test]
@@ -758,10 +768,23 @@ async fn problem_details_shape() {
     );
     let body = read_json_body(resp).await;
     let obj = body.as_object().expect("problem details JSON object");
-    assert!(obj.get("type").and_then(Value::as_str).is_some(), "missing string type");
-    assert!(obj.get("title").and_then(Value::as_str).is_some(), "missing string title");
-    assert_eq!(obj.get("status").and_then(Value::as_u64), Some(401), "missing matching status");
-    assert!(obj.get("detail").and_then(Value::as_str).is_some(), "missing string detail");
+    assert!(
+        obj.get("type").and_then(Value::as_str).is_some(),
+        "missing string type"
+    );
+    assert!(
+        obj.get("title").and_then(Value::as_str).is_some(),
+        "missing string title"
+    );
+    assert_eq!(
+        obj.get("status").and_then(Value::as_u64),
+        Some(401),
+        "missing matching status"
+    );
+    assert!(
+        obj.get("detail").and_then(Value::as_str).is_some(),
+        "missing string detail"
+    );
 }
 
 #[tokio::test]
@@ -887,7 +910,10 @@ async fn token_debounces_unknown_kid_jwks_refetch() {
             Request::builder()
                 .method(Method::POST)
                 .uri("/token")
-                .header(header::AUTHORIZATION, format!("Bearer {}", keypair_1.sign_oidc(&claims)))
+                .header(
+                    header::AUTHORIZATION,
+                    format!("Bearer {}", keypair_1.sign_oidc(&claims)),
+                )
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -902,7 +928,10 @@ async fn token_debounces_unknown_kid_jwks_refetch() {
             Request::builder()
                 .method(Method::POST)
                 .uri("/token")
-                .header(header::AUTHORIZATION, format!("Bearer {}", keypair_2.sign_oidc(&claims)))
+                .header(
+                    header::AUTHORIZATION,
+                    format!("Bearer {}", keypair_2.sign_oidc(&claims)),
+                )
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -917,7 +946,10 @@ async fn token_debounces_unknown_kid_jwks_refetch() {
             Request::builder()
                 .method(Method::POST)
                 .uri("/token")
-                .header(header::AUTHORIZATION, format!("Bearer {}", keypair_3.sign_oidc(&claims)))
+                .header(
+                    header::AUTHORIZATION,
+                    format!("Bearer {}", keypair_3.sign_oidc(&claims)),
+                )
                 .body(Body::empty())
                 .unwrap(),
         )

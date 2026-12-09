@@ -39,9 +39,15 @@ pub async fn handle_setup(
     let installation_id = match params.get("installation_id").map(String::as_str) {
         None | Some("") => None,
         Some(raw) => {
-            let parsed = raw.parse::<u64>().ok().filter(|&id| id > 0).ok_or_else(|| {
-                ProblemDetails::bad_request("invalid installation_id: expected positive integer")
-            })?;
+            let parsed = raw
+                .parse::<u64>()
+                .ok()
+                .filter(|&id| id > 0)
+                .ok_or_else(|| {
+                    ProblemDetails::bad_request(
+                        "invalid installation_id: expected positive integer",
+                    )
+                })?;
             Some(parsed)
         }
     };
@@ -145,7 +151,10 @@ fn render_pr_section(prs: &[OnboardingPr]) -> String {
         };
 
         let secret_link = if validate_repo_full_name(&pr.repo).is_ok() {
-            let secret_url = format!("https://github.com/{}/settings/secrets/actions/new", pr.repo);
+            let secret_url = format!(
+                "https://github.com/{}/settings/secrets/actions/new",
+                pr.repo
+            );
             let escaped_secret_url = html_escape(&secret_url);
             format!(" &mdash; <a href=\"{escaped_secret_url}\">Add NVIDIA_API_KEY secret</a>")
         } else {

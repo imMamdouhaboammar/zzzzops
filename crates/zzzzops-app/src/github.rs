@@ -260,7 +260,12 @@ impl ReqwestGitHubApi {
         sign_app_jwt(&self.app_id, &self.encoding_key, now)
     }
 
-    fn github_request(&self, method: reqwest::Method, url: &str, bearer: &str) -> reqwest::RequestBuilder {
+    fn github_request(
+        &self,
+        method: reqwest::Method,
+        url: &str,
+        bearer: &str,
+    ) -> reqwest::RequestBuilder {
         self.client
             .request(method, url)
             .bearer_auth(bearer)
@@ -601,7 +606,11 @@ impl GitHubApi for ReqwestGitHubApi {
         let branch = validate_relative_path(branch)?;
         let token = self.mint_repo_onboarding_token(repo).await?;
 
-        if self.get_ref_sha(owner, name, branch, &token).await?.is_some() {
+        if self
+            .get_ref_sha(owner, name, branch, &token)
+            .await?
+            .is_some()
+        {
             return Ok(CreateBranchOutcome::AlreadyExists);
         }
 
@@ -840,7 +849,9 @@ mod tests {
     fn sign_app_jwt_uses_rs256_and_expected_window() {
         let mut rng = rand::rng();
         let priv_key = PrivateKey::new(&mut rng, 2048).expect("generate rsa key");
-        let priv_pem = priv_key.to_pkcs8_pem(LineEnding::LF).expect("encode priv pem");
+        let priv_pem = priv_key
+            .to_pkcs8_pem(LineEnding::LF)
+            .expect("encode priv pem");
         let pub_pem = priv_key
             .to_public_key()
             .to_public_key_pem(LineEnding::LF)

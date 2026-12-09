@@ -174,7 +174,13 @@ fn drive_pr_repair_through_tests(
     let (rc_rev_start, rev_start) = zrun(
         work,
         gh_bin,
-        &["start", "--as", "agent:rev", &gid.to_string(), "review_impl"],
+        &[
+            "start",
+            "--as",
+            "agent:rev",
+            &gid.to_string(),
+            "review_impl",
+        ],
     );
     assert_eq!(rc_rev_start, 0, "start review_impl failed: {rev_start}");
     let rev_attempt = rev_start["attempt"].as_u64().unwrap().to_string();
@@ -209,7 +215,13 @@ fn drive_pr_repair_through_tests(
     let (rc_flt_start, flt_start) = zrun(
         work,
         gh_bin,
-        &["start", "--as", "agent:flt", &gid.to_string(), "filter_impl"],
+        &[
+            "start",
+            "--as",
+            "agent:flt",
+            &gid.to_string(),
+            "filter_impl",
+        ],
     );
     assert_eq!(rc_flt_start, 0, "start filter_impl failed: {flt_start}");
     let flt_attempt = flt_start["attempt"].as_u64().unwrap().to_string();
@@ -392,7 +404,11 @@ fn publish_same_repo_refuses_when_head_moved() {
     let human_clone = tmp.path().join("human");
     git(
         tmp.path(),
-        &["clone", bare.to_str().unwrap(), human_clone.to_str().unwrap()],
+        &[
+            "clone",
+            bare.to_str().unwrap(),
+            human_clone.to_str().unwrap(),
+        ],
     );
     git(&human_clone, &["config", "user.name", "Human"]);
     git(&human_clone, &["config", "user.email", "human@example.com"]);
@@ -418,9 +434,15 @@ fn publish_same_repo_refuses_when_head_moved() {
         Some(&fake_gh),
         &["start", "--as", "agent:pub", &gid.to_string(), "publish"],
     );
-    assert_ne!(rc_pub, 0, "expected refusal when remote head moved: {pub_out}");
+    assert_ne!(
+        rc_pub, 0,
+        "expected refusal when remote head moved: {pub_out}"
+    );
     assert_eq!(pub_out["ok"], false);
-    assert_eq!(pub_out["error"]["code"], "claim_lost", "expected claim_lost: {pub_out}");
+    assert_eq!(
+        pub_out["error"]["code"], "claim_lost",
+        "expected claim_lost: {pub_out}"
+    );
     assert!(
         !log_file.exists(),
         "gh must not be called when push_cas fails before wait_mergeable, got: {:?}",
@@ -517,7 +539,10 @@ exit 0
         "expected pr comment on #7, got:\n{calls}"
     );
 
-    let remote_tip = git(&work, &["ls-remote", "origin", "refs/heads/zzzops/pr/fork-7"]);
+    let remote_tip = git(
+        &work,
+        &["ls-remote", "origin", "refs/heads/zzzops/pr/fork-7"],
+    );
     assert!(
         remote_tip.starts_with(&repaired_head),
         "expected companion branch on remote at {repaired_head}, got: {remote_tip}"
@@ -607,9 +632,18 @@ echo '{{"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"{orig_h
     assert_eq!(pub_out["output"]["ci"]["ready"], true);
 
     let calls = std::fs::read_to_string(&log_file).unwrap();
-    assert!(!calls.contains("pr create"), "must not create companion PR: {calls}");
-    let remote_fork = git(&work, &["ls-remote", "origin", "refs/heads/zzzops/pr/fork-8"]);
-    assert!(remote_fork.is_empty(), "must not push companion branch: {remote_fork}");
+    assert!(
+        !calls.contains("pr create"),
+        "must not create companion PR: {calls}"
+    );
+    let remote_fork = git(
+        &work,
+        &["ls-remote", "origin", "refs/heads/zzzops/pr/fork-8"],
+    );
+    assert!(
+        remote_fork.is_empty(),
+        "must not push companion branch: {remote_fork}"
+    );
 }
 
 fn setup_same_repo_pr_repair(
@@ -622,8 +656,14 @@ fn setup_same_repo_pr_repair(
     git(&work, &["add", "src/pr.txt"]);
     git(&work, &["commit", "-m", "feat: pr v1"]);
     let orig_head = git(&work, &["rev-parse", "HEAD"]);
-    git(&work, &["push", "origin", &format!("HEAD:refs/heads/{branch}")]);
-    git(&work, &["push", "origin", &format!("HEAD:refs/pull/{pr_num}/head")]);
+    git(
+        &work,
+        &["push", "origin", &format!("HEAD:refs/heads/{branch}")],
+    );
+    git(
+        &work,
+        &["push", "origin", &format!("HEAD:refs/pull/{pr_num}/head")],
+    );
     git(&work, &["checkout", "main"]);
     let (gid, repaired_head) = drive_pr_repair_through_tests(
         &work,
@@ -827,7 +867,11 @@ fn drive_integrate_goal(work: &Path) -> u64 {
     assert_eq!(rc_new, 0, "new failed: {new_out}");
     let gid = new_out["goal"].as_u64().unwrap();
 
-    let (rc_base, base_out) = zrun(work, None, &["start", "--as", "agent:test", &gid.to_string(), "base"]);
+    let (rc_base, base_out) = zrun(
+        work,
+        None,
+        &["start", "--as", "agent:test", &gid.to_string(), "base"],
+    );
     assert_eq!(rc_base, 0, "base failed: {base_out}");
 
     let (rc_impl_start, impl_start) = zrun(
@@ -844,8 +888,11 @@ fn drive_integrate_goal(work: &Path) -> u64 {
     git(&wt, &["commit", "-m", "feat: add feature"]);
 
     let impl_file = work.join("impl_out.json");
-    std::fs::write(&impl_file, serde_json::to_string(&json!({ "summary": "Done" })).unwrap())
-        .unwrap();
+    std::fs::write(
+        &impl_file,
+        serde_json::to_string(&json!({ "summary": "Done" })).unwrap(),
+    )
+    .unwrap();
     let (rc_impl_sub, impl_sub) = zrun(
         work,
         None,

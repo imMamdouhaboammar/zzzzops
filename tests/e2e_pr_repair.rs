@@ -110,13 +110,7 @@ fn pr_base_checks_out_pr_head_and_merges_base() {
 
     let (rc_start, start_out) = run_cli(
         &work,
-        &[
-            "start",
-            "--as",
-            "agent:test",
-            &gid.to_string(),
-            "pr_base",
-        ],
+        &["start", "--as", "agent:test", &gid.to_string(), "pr_base"],
     );
     assert_eq!(rc_start, 0, "start pr_base failed: {start_out}");
     assert_eq!(start_out["op_ok"], true);
@@ -129,7 +123,11 @@ fn pr_base_checks_out_pr_head_and_merges_base() {
     let wt = work.join(".zzzops/worktrees").join(format!("g{gid}"));
     let parents_line = git(&wt, &["rev-list", "--parents", "-n", "1", "HEAD"]);
     let parents: Vec<&str> = parents_line.split_whitespace().collect();
-    assert_eq!(parents.len(), 3, "expected merge commit with 2 parents, got: {parents_line}");
+    assert_eq!(
+        parents.len(),
+        3,
+        "expected merge commit with 2 parents, got: {parents_line}"
+    );
     assert_eq!(parents[1], pr_head);
     assert_eq!(parents[2], base_tip);
 }
@@ -183,13 +181,7 @@ fn pr_base_conflict_returns_findings_not_refusal() {
 
     let (rc_start, start_out) = run_cli(
         &work,
-        &[
-            "start",
-            "--as",
-            "agent:test",
-            &gid.to_string(),
-            "pr_base",
-        ],
+        &["start", "--as", "agent:test", &gid.to_string(), "pr_base"],
     );
     assert_eq!(rc_start, 0, "start pr_base failed: {start_out}");
     assert_eq!(start_out["op_ok"], true);
@@ -223,10 +215,9 @@ fn pr_repair_graph_validates() {
     assert_eq!(rc_val, 0, "validate failed: {val_out}");
     assert_eq!(val_out["ok"], true);
 
-    let wf: Value = serde_json::from_str(
-        &std::fs::read_to_string(work.join(".zzzops/workflow.json")).unwrap(),
-    )
-    .unwrap();
+    let wf: Value =
+        serde_json::from_str(&std::fs::read_to_string(work.join(".zzzops/workflow.json")).unwrap())
+            .unwrap();
     assert!(
         wf["graphs"]["pr_repair"].is_object(),
         "expected pr_repair graph in bootstrapped workflow.json"
@@ -282,31 +273,16 @@ fn pr_base_conflict_resolved_on_implement_submit_advances_to_run_tests() {
 
     let (rc_pr_base, pr_base_out) = run_cli(
         &work,
-        &[
-            "start",
-            "--as",
-            "agent:test",
-            &gid.to_string(),
-            "pr_base",
-        ],
+        &["start", "--as", "agent:test", &gid.to_string(), "pr_base"],
     );
     assert_eq!(rc_pr_base, 0, "start pr_base failed: {pr_base_out}");
 
     // Start implement and capture the live finding id from the card.
     let (rc_impl_start, impl_start_out) = run_cli(
         &work,
-        &[
-            "start",
-            "--as",
-            "agent:test",
-            &gid.to_string(),
-            "implement",
-        ],
+        &["start", "--as", "agent:test", &gid.to_string(), "implement"],
     );
-    assert_eq!(
-        rc_impl_start, 0,
-        "start implement failed: {impl_start_out}"
-    );
+    assert_eq!(rc_impl_start, 0, "start implement failed: {impl_start_out}");
     let attempt = impl_start_out["attempt"].as_u64().unwrap();
     let corrections = impl_start_out["corrections"]
         .as_array()
@@ -368,13 +344,8 @@ fn pr_base_conflict_resolved_on_implement_submit_advances_to_run_tests() {
     // Verify `next` shows `run_tests` eligible and NOT `implement` reopened.
     let (rc_next, next_out) = run_cli(&work, &["next", "--json"]);
     assert_eq!(rc_next, 0, "next failed: {next_out}");
-    let actions = next_out["actions"]
-        .as_array()
-        .expect("actions array");
-    let action_nodes: Vec<&str> = actions
-        .iter()
-        .filter_map(|e| e["node"].as_str())
-        .collect();
+    let actions = next_out["actions"].as_array().expect("actions array");
+    let action_nodes: Vec<&str> = actions.iter().filter_map(|e| e["node"].as_str()).collect();
     assert!(
         action_nodes.contains(&"run_tests"),
         "expected run_tests eligible, got: {action_nodes:?}"
@@ -448,14 +419,9 @@ fn pr_base_rerun_on_updated_head_sha_resets_worktree() {
 
     // Update goal's links.pr.head_sha to head_v2 so pr_base becomes stale and re-runs.
     let git_repo = zzzzops::git::runner::Git::discover(&work, "zzzops").unwrap();
-    let state = zzzzops::git::store::load_state(
-        &git_repo,
-        None,
-        None,
-        None,
-        zzzzops::ops::KNOWN_OPS,
-    )
-    .unwrap();
+    let state =
+        zzzzops::git::store::load_state(&git_repo, None, None, None, zzzzops::ops::KNOWN_OPS)
+            .unwrap();
     let mut doc = state.goals[&gid].clone();
     doc["links"]["pr"]["head_sha"] = json!(head_v2);
     zzzzops::git::store::write_goal_cas(
@@ -477,13 +443,23 @@ fn pr_base_rerun_on_updated_head_sha_resets_worktree() {
     assert_eq!(rc_s2, 0, "second pr_base failed: {s2_out}");
     assert_eq!(s2_out["output"]["pr_head"], head_v2);
     let wt_head_2 = git(&wt, &["rev-parse", "HEAD"]);
-    assert_ne!(wt_head_1, wt_head_2, "worktree HEAD must move on new head_sha");
+    assert_ne!(
+        wt_head_1, wt_head_2,
+        "worktree HEAD must move on new head_sha"
+    );
     let parents_line = git(&wt, &["rev-list", "--parents", "-n", "1", "HEAD"]);
     let parents: Vec<&str> = parents_line.split_whitespace().collect();
-    assert_eq!(parents.len(), 3, "expected merge commit, got: {parents_line}");
+    assert_eq!(
+        parents.len(),
+        3,
+        "expected merge commit, got: {parents_line}"
+    );
     assert_eq!(parents[1], head_v2);
     assert_eq!(parents[2], base_tip);
-    assert_eq!(std::fs::read_to_string(wt.join("src/feature.txt")).unwrap(), "v2\n");
+    assert_eq!(
+        std::fs::read_to_string(wt.join("src/feature.txt")).unwrap(),
+        "v2\n"
+    );
 }
 
 #[test]

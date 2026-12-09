@@ -17,13 +17,13 @@ use tokio::net::TcpListener;
 use tower::ServiceExt;
 
 use zzzzops_app::github::{
-    CreateBranchOutcome, GitHubApi, GitHubError, InstallationToken, OnboardingPr,
-    ReqwestGitHubApi, TokenPermissions,
+    CreateBranchOutcome, GitHubApi, GitHubError, InstallationToken, OnboardingPr, ReqwestGitHubApi,
+    TokenPermissions,
 };
 use zzzzops_app::oidc::{JwksError, JwksProvider, OidcVerifier};
 use zzzzops_app::onboarding::{
-    onboard, OnboardOutcome, DEFAULT_FILES, ONBOARDING_BRANCH, ONBOARDING_PR_TITLE,
-    WORKFLOW_PATH, WORKFLOW_YAML,
+    onboard, OnboardOutcome, DEFAULT_FILES, ONBOARDING_BRANCH, ONBOARDING_PR_TITLE, WORKFLOW_PATH,
+    WORKFLOW_YAML,
 };
 use zzzzops_app::setup::html_escape;
 use zzzzops_app::{build_router, AppState};
@@ -282,7 +282,11 @@ async fn onboarding_opens_pr_with_workflow_and_policy() {
         .join("../..")
         .join("templates/default");
     let mut disk_files = Vec::new();
-    collect_relative_files(&templates_default_dir, &templates_default_dir, &mut disk_files);
+    collect_relative_files(
+        &templates_default_dir,
+        &templates_default_dir,
+        &mut disk_files,
+    );
     assert!(!disk_files.is_empty());
     for rel in disk_files {
         let target_path = format!(".zzzops/{rel}");
@@ -399,8 +403,14 @@ async fn setup_page_contains_workflow_yaml() {
     assert!(html.contains("NVIDIA_API_KEY"));
     assert!(html.contains("https://github.com/acme/widget/pull/1"));
     assert!(html.contains("https://github.com/acme/widget/settings/secrets/actions/new"));
-    assert!(!html.contains("<form"), "setup page must not render any form");
-    assert!(!html.contains("<input"), "setup page must not collect secrets");
+    assert!(
+        !html.contains("<form"),
+        "setup page must not render any form"
+    );
+    assert!(
+        !html.contains("<input"),
+        "setup page must not collect secrets"
+    );
 }
 
 #[tokio::test]
@@ -578,32 +588,40 @@ async fn reqwest_github_api_onboarding_mints_workflows_write_token_and_creates_p
         )
         .route(
             "/repos/acme/demo/contents/{*path}",
-            get(|| async { (StatusCode::NOT_FOUND, Json(json!({"message": "Not Found"}))) })
-                .put({
-                    let mock_state = mock_state.clone();
-                    move |axum::extract::Path(path): axum::extract::Path<String>,
-                          Json(body): Json<Value>| async move {
-                        mock_state.put_requests.lock().unwrap().push((path, body));
-                        (StatusCode::CREATED, Json(json!({ "content": {} })))
-                    }
-                }),
-        )
-        .route(
-            "/repos/acme/demo/git/ref/heads/{*branch}",
-            get(|axum::extract::Path(branch): axum::extract::Path<String>| async move {
-                if branch == "main" {
-                    (
-                        StatusCode::OK,
-                        Json(json!({ "ref": "refs/heads/main", "object": { "sha": "abc123" } })),
-                    )
-                } else {
-                    (StatusCode::NOT_FOUND, Json(json!({"message": "Not Found"})))
+            get(|| async { (StatusCode::NOT_FOUND, Json(json!({"message": "Not Found"}))) }).put({
+                let mock_state = mock_state.clone();
+                move |axum::extract::Path(path): axum::extract::Path<String>,
+                      Json(body): Json<Value>| async move {
+                    mock_state.put_requests.lock().unwrap().push((path, body));
+                    (StatusCode::CREATED, Json(json!({ "content": {} })))
                 }
             }),
         )
         .route(
+            "/repos/acme/demo/git/ref/heads/{*branch}",
+            get(
+                |axum::extract::Path(branch): axum::extract::Path<String>| async move {
+                    if branch == "main" {
+                        (
+                            StatusCode::OK,
+                            Json(
+                                json!({ "ref": "refs/heads/main", "object": { "sha": "abc123" } }),
+                            ),
+                        )
+                    } else {
+                        (StatusCode::NOT_FOUND, Json(json!({"message": "Not Found"})))
+                    }
+                },
+            ),
+        )
+        .route(
             "/repos/acme/demo/git/refs",
-            post(|| async { (StatusCode::CREATED, Json(json!({ "ref": "refs/heads/zzzzops/onboarding" }))) }),
+            post(|| async {
+                (
+                    StatusCode::CREATED,
+                    Json(json!({ "ref": "refs/heads/zzzzops/onboarding" })),
+                )
+            }),
         )
         .route(
             "/repos/acme/demo/pulls",
@@ -629,12 +647,8 @@ async fn reqwest_github_api_onboarding_mints_workflows_write_token_and_creates_p
     let key = PrivateKey::new(&mut rng, 2048).unwrap();
     let pem = key.to_pkcs8_pem(LineEnding::LF).unwrap();
 
-    let api = ReqwestGitHubApi::new(
-        "12345".to_string(),
-        &pem,
-        Some(format!("http://{addr}")),
-    )
-    .unwrap();
+    let api =
+        ReqwestGitHubApi::new("12345".to_string(), &pem, Some(format!("http://{addr}"))).unwrap();
 
     let outcome = onboard(&api, "acme/demo").await.unwrap();
     assert_eq!(

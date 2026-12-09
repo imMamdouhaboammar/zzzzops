@@ -7,17 +7,28 @@ use crate::cli::lifecycle::{run_new, NewArgs};
 use crate::cli::{discover_git, load_repo_and_graphs, GlobalOpts};
 use crate::error::{ErrorCode, Refused, Result};
 use crate::git::gh::run_gh;
-use crate::git::store::{delete_lease_cas, find_request_key, is_offline, resolve_remote, write_goal_cas};
+use crate::git::store::{
+    delete_lease_cas, find_request_key, is_offline, resolve_remote, write_goal_cas,
+};
 use crate::schema::{SPEC_LIMIT, TEXT_LIMIT};
 use serde_json::{json, Value};
 use std::path::Path;
 
 const TRUNC_MARKER: &str = "\n[truncated by zzzzops]";
 
-pub fn ensure_goal_for_event(g: &GlobalOpts, event: &CiEvent, payload: &Value) -> Result<Option<u64>> {
+pub fn ensure_goal_for_event(
+    g: &GlobalOpts,
+    event: &CiEvent,
+    payload: &Value,
+) -> Result<Option<u64>> {
     let (_git, state, _graphs) = load_repo_and_graphs(g, true)?;
     match event {
-        CiEvent::IssueOpened { number, title, body, author } => {
+        CiEvent::IssueOpened {
+            number,
+            title,
+            body,
+            author,
+        } => {
             let req_key = format!("gh-issue-{number}");
             if let Some(&gid) = find_request_key(&state.goals, &req_key).first() {
                 return Ok(Some(gid));
@@ -51,7 +62,10 @@ pub fn ensure_goal_for_event(g: &GlobalOpts, event: &CiEvent, payload: &Value) -
             let pr_body = payload["pull_request"]["body"].as_str().unwrap_or("");
             let safe_title = sanitize_title(pr_title, pr.number, "Repair PR");
             let raw_spec = if pr_body.trim().is_empty() {
-                format!("{safe_title}\n\nRepair PR #{} ({} -> {}) by @{author}.", pr.number, pr.head_ref, pr.base_ref)
+                format!(
+                    "{safe_title}\n\nRepair PR #{} ({} -> {}) by @{author}.",
+                    pr.number, pr.head_ref, pr.base_ref
+                )
             } else {
                 format!("{safe_title}\n\n{pr_body}")
             };
@@ -64,18 +78,31 @@ pub fn ensure_goal_for_event(g: &GlobalOpts, event: &CiEvent, payload: &Value) -
             });
             create_goal_via_new(g, &spec_val).map(Some)
         }
-        CiEvent::Command { number, is_pr, text } => {
+        CiEvent::Command {
+            number,
+            is_pr,
+            text,
+        } => {
             let existing = state.goals.iter().rev().find(|(_, doc)| {
                 doc["state"].as_str() == Some("open")
                     && (doc["links"]["issue"].as_u64() == Some(*number)
                         || doc["links"]["pr"]["number"].as_u64() == Some(*number)
-                        || doc["records"]["integrate"]["output"]["pr"]["number"].as_u64() == Some(*number)
-                        || doc["records"]["publish"]["output"]["pr"]["number"].as_u64() == Some(*number))
+                        || doc["records"]["integrate"]["output"]["pr"]["number"].as_u64()
+                            == Some(*number)
+                        || doc["records"]["publish"]["output"]["pr"]["number"].as_u64()
+                            == Some(*number))
             });
             if let Some((&gid, doc)) = existing {
-                let cmd_word = text.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
+                let cmd_word = text
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
                 if matches!(cmd_word.as_str(), "retry" | "repair" | "run")
-                    && doc.get("records").and_then(|r| r.get("implement")).is_some()
+                    && doc
+                        .get("records")
+                        .and_then(|r| r.get("implement"))
+                        .is_some()
                 {
                     let _ = run_reopen(
                         g,
@@ -142,11 +169,28 @@ pub fn close_superseded_pr_goals(g: &GlobalOpts, pr_number: u64, current_key: &s
 }
 
 pub fn create_goal_via_new(g: &GlobalOpts, spec_val: &Value) -> Result<u64> {
-    let tmp = tempfile::NamedTempFile::new()
-        .map_err(|e| Refused::new(ErrorCode::Environment, format!("temp goal file failed: {e}")))?;
-    std::fs::write(tmp.path(), serde_json::to_vec(spec_val).expect("JSON infallible"))
-        .map_err(|e| Refused::new(ErrorCode::Environment, format!("write goal file failed: {e}")))?;
-    let out = run_new(g, NewArgs { file: tmp.path().to_path_buf() })?;
+    let tmp = tempfile::NamedTempFile::new().map_err(|e| {
+        Refused::new(
+            ErrorCode::Environment,
+            format!("temp goal file failed: {e}"),
+        )
+    })?;
+    std::fs::write(
+        tmp.path(),
+        serde_json::to_vec(spec_val).expect("JSON infallible"),
+    )
+    .map_err(|e| {
+        Refused::new(
+            ErrorCode::Environment,
+            format!("write goal file failed: {e}"),
+        )
+    })?;
+    let out = run_new(
+        g,
+        NewArgs {
+            file: tmp.path().to_path_buf(),
+        },
+    )?;
     out["goal"]
         .as_u64()
         .ok_or_else(|| Refused::new(ErrorCode::EngineBug, "new goal missing id"))
@@ -186,7 +230,10 @@ pub fn is_local_pr(url: Option<&str>) -> bool {
 }
 
 pub fn sanitize_title(raw: &str, number: u64, prefix: &str) -> String {
-    let single: String = raw.chars().map(|c| if c == '\n' || c == '\r' { ' ' } else { c }).collect();
+    let single: String = raw
+        .chars()
+        .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
+        .collect();
     let trimmed = single.trim();
     if trimmed.is_empty() {
         return format!("{prefix} #{number}");
@@ -215,7 +262,9 @@ pub fn push_zzzops_refs(g: &GlobalOpts) {
         return;
     }
     let Ok(git) = discover_git(g) else { return };
-    let Ok(Some(remote)) = resolve_remote(&git, g.remote.as_deref()) else { return };
+    let Ok(Some(remote)) = resolve_remote(&git, g.remote.as_deref()) else {
+        return;
+    };
     let ns = &git.namespace;
     let prefixes = [
         format!("refs/heads/{ns}/goal/"),
@@ -241,13 +290,21 @@ pub fn push_zzzops_refs(g: &GlobalOpts) {
     if local_refs.is_empty() {
         return;
     }
-    let mut remote_map = git.ls_remote(&remote, &format!("refs/heads/{ns}/*")).unwrap_or_default();
-    remote_map.extend(git.ls_remote(&remote, &format!("refs/{ns}/*")).unwrap_or_default());
+    let mut remote_map = git
+        .ls_remote(&remote, &format!("refs/heads/{ns}/*"))
+        .unwrap_or_default();
+    remote_map.extend(
+        git.ls_remote(&remote, &format!("refs/{ns}/*"))
+            .unwrap_or_default(),
+    );
 
     let updates: Vec<(String, String, String)> = local_refs
         .into_iter()
         .filter_map(|(rname, oid)| {
-            let old = remote_map.get(&rname).map(String::as_str).unwrap_or(ZERO_OID);
+            let old = remote_map
+                .get(&rname)
+                .map(String::as_str)
+                .unwrap_or(ZERO_OID);
             (old != oid).then(|| (rname, oid, old.to_string()))
         })
         .collect();

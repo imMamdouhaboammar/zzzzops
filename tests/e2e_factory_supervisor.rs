@@ -369,9 +369,15 @@ fn verification_command_does_not_see_secrets() {
         ("ZZZOPS_APP_TOKEN", Some("app-secret-token")),
         ("ACTIONS_RUNTIME_TOKEN", Some("actions-rt-secret")),
         ("ACTIONS_ID_TOKEN_REQUEST_TOKEN", Some("actions-id-secret")),
-        ("ACTIONS_ID_TOKEN_REQUEST_URL", Some("https://actions.invalid/id")),
+        (
+            "ACTIONS_ID_TOKEN_REQUEST_URL",
+            Some("https://actions.invalid/id"),
+        ),
         ("ACTIONS_CACHE_URL", Some("https://actions.invalid/cache")),
-        ("ACTIONS_RESULTS_URL", Some("https://actions.invalid/results")),
+        (
+            "ACTIONS_RESULTS_URL",
+            Some("https://actions.invalid/results"),
+        ),
         ("INPUT_SECRET_KEY", Some("input-secret-val")),
     ]);
 
@@ -399,7 +405,12 @@ fn verification_command_does_not_see_secrets() {
         ..Default::default()
     };
     let res = zzzzops::exec::run_bounded_shell("env > out.txt", &opts).unwrap();
-    assert_eq!(res.exit_code, Some(0), "stderr: {}", String::from_utf8_lossy(&res.stderr));
+    assert_eq!(
+        res.exit_code,
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&res.stderr)
+    );
 
     let dump = std::fs::read_to_string(tmp.path().join("out.txt")).unwrap();
     for forbidden in [
@@ -467,18 +478,29 @@ fn sandbox_user_wraps_with_sudo() {
         ..Default::default()
     };
     let res = zzzzops::exec::run_bounded_command("echo", &["hello"], &opts).unwrap();
-    assert_eq!(res.exit_code, Some(0), "stderr: {}", String::from_utf8_lossy(&res.stderr));
+    assert_eq!(
+        res.exit_code,
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&res.stderr)
+    );
 
     let argv_raw = std::fs::read_to_string(&argv_file).expect("fake sudo recorded argv");
     let argv: Vec<&str> = argv_raw.lines().collect();
-    assert!(
-        argv.len() >= 8,
-        "expected sudo wrapper argv, got: {argv:?}"
-    );
+    assert!(argv.len() >= 8, "expected sudo wrapper argv, got: {argv:?}");
     assert_eq!(&argv[..5], &["-n", "-u", "sbx", "env", "-i"]);
-    assert!(argv.iter().any(|a| a.starts_with("PATH=")), "missing PATH in {argv:?}");
-    assert!(argv.contains(&"HOME=/home/sbx"), "missing HOME=/home/sbx in {argv:?}");
-    assert!(argv.contains(&"LANG=C.UTF-8"), "missing LANG=C.UTF-8 in {argv:?}");
+    assert!(
+        argv.iter().any(|a| a.starts_with("PATH=")),
+        "missing PATH in {argv:?}"
+    );
+    assert!(
+        argv.contains(&"HOME=/home/sbx"),
+        "missing HOME=/home/sbx in {argv:?}"
+    );
+    assert!(
+        argv.contains(&"LANG=C.UTF-8"),
+        "missing LANG=C.UTF-8 in {argv:?}"
+    );
     assert!(
         argv.contains(&"NVIDIA_BASE_URL=http://127.0.0.1:4321"),
         "missing NVIDIA_BASE_URL in {argv:?}"
@@ -605,10 +627,7 @@ printf '{"model":"%s","api_key":"%s"}' "$NVIDIA_PARALLEL_MODEL" "$NVIDIA_API_KEY
     )
     .unwrap();
     let impl_out = impl_res.output_json.expect("impl output json");
-    assert_eq!(
-        impl_out["model"],
-        "nvidia/nemotron-3.5-super-vl-120b-a12b"
-    );
+    assert_eq!(impl_out["model"], "nvidia/nemotron-3.5-super-vl-120b-a12b");
     assert_eq!(impl_out["api_key"], "");
 
     for cap in ["architectural", "reasoning"] {
@@ -629,8 +648,7 @@ printf '{"model":"%s","api_key":"%s"}' "$NVIDIA_PARALLEL_MODEL" "$NVIDIA_API_KEY
         .unwrap();
         let cap_out = cap_res.output_json.expect("capability output json");
         assert_eq!(
-            cap_out["model"],
-            "nvidia/nemotron-3-ultra-550b-a55b",
+            cap_out["model"], "nvidia/nemotron-3-ultra-550b-a55b",
             "capability={cap}"
         );
     }

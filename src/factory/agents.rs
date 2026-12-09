@@ -914,9 +914,10 @@ console.log(JSON.stringify({
             "custom/model-from-env"
         );
 
-        adapter
-            .env
-            .insert("NVIDIA_PARALLEL_MODEL".into(), "custom/adapter-model".into());
+        adapter.env.insert(
+            "NVIDIA_PARALLEL_MODEL".into(),
+            "custom/adapter-model".into(),
+        );
         assert_eq!(
             resolve_nvidia_parallel_model_with_env(
                 &adapter,

@@ -316,7 +316,9 @@ pub async fn handle_webhook(
                         repositories,
                     })
                     .await;
-                return Ok((StatusCode::ACCEPTED, Json(json!({ "dispatched": true }))).into_response());
+                return Ok(
+                    (StatusCode::ACCEPTED, Json(json!({ "dispatched": true }))).into_response()
+                );
             }
             Ok(StatusCode::NO_CONTENT.into_response())
         }
@@ -343,7 +345,9 @@ pub async fn handle_webhook(
                         repositories,
                     })
                     .await;
-                return Ok((StatusCode::ACCEPTED, Json(json!({ "dispatched": true }))).into_response());
+                return Ok(
+                    (StatusCode::ACCEPTED, Json(json!({ "dispatched": true }))).into_response()
+                );
             }
             Ok(StatusCode::NO_CONTENT.into_response())
         }

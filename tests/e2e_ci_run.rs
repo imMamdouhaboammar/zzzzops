@@ -426,7 +426,11 @@ fn classify_fork_pr_sets_is_fork() {
     }
 
     assert_eq!(
-        classify("push", &json!({"sender": {"login": "alice"}}), "zzzzops[bot]"),
+        classify(
+            "push",
+            &json!({"sender": {"login": "alice"}}),
+            "zzzzops[bot]"
+        ),
         CiEvent::Ignore {
             reason: "unsupported_event"
         }
@@ -481,7 +485,11 @@ fn missing_secret_comments_once_and_exits_zero() {
         .iter()
         .filter(|a| a.iter().any(|x| x == "PATCH"))
         .collect();
-    assert_eq!(create_calls.len(), 1, "expected 1 comment create: {calls:?}");
+    assert_eq!(
+        create_calls.len(),
+        1,
+        "expected 1 comment create: {calls:?}"
+    );
     assert_eq!(patch_calls.len(), 1, "expected 1 comment edit: {calls:?}");
 
     let comments = read_gh_comments(&gh_state);
@@ -584,8 +592,14 @@ fn pr_run_is_idempotent_per_head_sha() {
     git(&work, &["add", "src/pr.txt"]);
     git(&work, &["commit", "-m", "feat: pr v1"]);
     let sha1 = git(&work, &["rev-parse", "HEAD"]);
-    git(&work, &["push", "--force", "origin", "HEAD:refs/heads/feat-pr8"]);
-    git(&work, &["push", "--force", "origin", "HEAD:refs/pull/8/head"]);
+    git(
+        &work,
+        &["push", "--force", "origin", "HEAD:refs/heads/feat-pr8"],
+    );
+    git(
+        &work,
+        &["push", "--force", "origin", "HEAD:refs/pull/8/head"],
+    );
     git(&work, &["checkout", "main"]);
 
     let pr_event = |sha: &str| {
@@ -660,8 +674,14 @@ fn pr_run_is_idempotent_per_head_sha() {
     git(&work, &["add", "src/pr.txt"]);
     git(&work, &["commit", "-m", "feat: pr v2"]);
     let sha2 = git(&work, &["rev-parse", "HEAD"]);
-    git(&work, &["push", "--force", "origin", "HEAD:refs/heads/feat-pr8"]);
-    git(&work, &["push", "--force", "origin", "HEAD:refs/pull/8/head"]);
+    git(
+        &work,
+        &["push", "--force", "origin", "HEAD:refs/heads/feat-pr8"],
+    );
+    git(
+        &work,
+        &["push", "--force", "origin", "HEAD:refs/pull/8/head"],
+    );
     git(&work, &["checkout", "main"]);
 
     std::fs::write(&event_file, serde_json::to_vec(&pr_event(&sha2)).unwrap()).unwrap();
@@ -725,7 +745,11 @@ fn oversized_issue_body_is_truncated() {
         .unwrap();
     let show_val: Value = serde_json::from_slice(&show.stdout).unwrap();
     let spec = show_val["document"]["spec"].as_str().unwrap();
-    assert!(spec.len() <= SPEC_LIMIT, "spec length {} > {SPEC_LIMIT}", spec.len());
+    assert!(
+        spec.len() <= SPEC_LIMIT,
+        "spec length {} > {SPEC_LIMIT}",
+        spec.len()
+    );
     assert!(
         spec.ends_with("\n[truncated by zzzzops]"),
         "expected trailing truncation line, got tail: {:?}",
@@ -855,13 +879,7 @@ fn status_comment_explicitly_lists_not_checked_scanners_never_as_clean() {
         }
     });
 
-    let rendered = render_status_comment(
-        1,
-        &doc,
-        "ready_for_merge",
-        None,
-        &[],
-    );
+    let rendered = render_status_comment(1, &doc, "ready_for_merge", None, &[]);
     assert!(rendered.contains("<!-- zzzzops:status -->"));
     assert!(rendered.contains("not_checked"));
     assert!(rendered.contains("opengrep"));
@@ -894,7 +912,15 @@ fn push_zzzops_refs_runs_even_when_gh_exit_step_fails() {
         );
         assert_ne!(rc, 0, "expected non-zero exit when {fail_env}=1");
 
-        let remote_refs = git(&work, &["ls-remote", "origin", "refs/heads/zzzops/*", "refs/zzzops/*"]);
+        let remote_refs = git(
+            &work,
+            &[
+                "ls-remote",
+                "origin",
+                "refs/heads/zzzops/*",
+                "refs/zzzops/*",
+            ],
+        );
         assert!(
             remote_refs.contains("refs/heads/zzzops/goal/g1"),
             "expected goal ref pushed to remote despite {fail_env}=1: {remote_refs}"

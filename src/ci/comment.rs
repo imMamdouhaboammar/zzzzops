@@ -173,7 +173,9 @@ pub fn upsert_sticky_comment(
     body: &str,
 ) -> Result<()> {
     let list_endpoint = match repo_full_name {
-        Some(repo) if !repo.is_empty() => format!("repos/{repo}/issues/{number}/comments?per_page=100"),
+        Some(repo) if !repo.is_empty() => {
+            format!("repos/{repo}/issues/{number}/comments?per_page=100")
+        }
         _ => format!("repos/{{owner}}/{{repo}}/issues/{number}/comments?per_page=100"),
     };
 

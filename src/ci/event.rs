@@ -211,9 +211,7 @@ pub fn classify(event_name: &str, payload: &Value, bot_login: &str) -> CiEvent {
                     reason: "unsupported_event",
                 };
             };
-            let is_pr = issue
-                .get("pull_request")
-                .is_some_and(|v| !v.is_null());
+            let is_pr = issue.get("pull_request").is_some_and(|v| !v.is_null());
             CiEvent::Command {
                 number,
                 is_pr,
@@ -228,7 +226,10 @@ pub fn classify(event_name: &str, payload: &Value, bot_login: &str) -> CiEvent {
 
 fn extract_issue(payload: &Value) -> Option<(&Value, u64)> {
     let issue = payload.get("issue")?;
-    let number = issue.get("number").and_then(Value::as_u64).filter(|&n| n > 0)?;
+    let number = issue
+        .get("number")
+        .and_then(Value::as_u64)
+        .filter(|&n| n > 0)?;
     Some((issue, number))
 }
 

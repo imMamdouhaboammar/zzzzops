@@ -75,11 +75,9 @@ pub fn run(ctx: &OpContext<'_>) -> Result<OpOutcome> {
         }
         let clean_out = ctx.git.run_in(&wt, &["clean", "-fd"], None, &[])?;
         if clean_out.rc != 0 {
-            return Err(EngineError(format!(
-                "git clean -fd failed: {}",
-                clean_out.stderr.trim()
-            ))
-            .into());
+            return Err(
+                EngineError(format!("git clean -fd failed: {}", clean_out.stderr.trim())).into(),
+            );
         }
     }
 

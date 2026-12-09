@@ -106,9 +106,7 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
-    fn lookup_from<'a>(
-        entries: &'a [(&'a str, &'a str)],
-    ) -> impl Fn(&str) -> Option<String> + 'a {
+    fn lookup_from<'a>(entries: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
         let map: HashMap<&str, &str> = entries.iter().copied().collect();
         move |k: &str| map.get(k).map(|v| (*v).to_string())
     }
@@ -117,7 +115,10 @@ mod tests {
     fn loads_defaults_when_optional_vars_omitted() {
         let cfg = Config::from_lookup(lookup_from(&[
             (ENV_APP_ID, "12345"),
-            (ENV_APP_PRIVATE_KEY, "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----"),
+            (
+                ENV_APP_PRIVATE_KEY,
+                "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----",
+            ),
             (ENV_WEBHOOK_SECRET, "s3cr3t"),
         ]))
         .expect("config should load");

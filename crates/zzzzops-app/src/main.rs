@@ -21,17 +21,14 @@ async fn main() -> ExitCode {
         }
     };
 
-    let github = match ReqwestGitHubApi::new(
-        config.app_id.clone(),
-        &config.app_private_key_pem,
-        None,
-    ) {
-        Ok(api) => Arc::new(api),
-        Err(err) => {
-            eprintln!("zzzzops-app startup error: {err}");
-            return ExitCode::FAILURE;
-        }
-    };
+    let github =
+        match ReqwestGitHubApi::new(config.app_id.clone(), &config.app_private_key_pem, None) {
+            Ok(api) => Arc::new(api),
+            Err(err) => {
+                eprintln!("zzzzops-app startup error: {err}");
+                return ExitCode::FAILURE;
+            }
+        };
 
     let jwks_provider = match HttpJwksProvider::new(None) {
         Ok(provider) => Arc::new(provider),
