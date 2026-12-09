@@ -20,6 +20,7 @@
 - [Architecture](#architecture)
 - [Workflow Graphs](#workflow-graphs)
 - [Installation & Quickstart](#installation--quickstart)
+  - [GitHub Actions Integration](#github-actions-integration)
 - [Git-Native State Layout](#git-native-state-layout)
 - [Core Subsystems](#core-subsystems)
   - [Integrated QualityLayer](#integrated-qualitylayer)
@@ -137,6 +138,45 @@ Built-in deterministic operations (`src/ops/mod.rs`): `git.base`, `checks.run`, 
 cargo build --release
 ./target/release/zzzzops version
 ```
+
+### GitHub Actions Integration
+
+Add [`templates/github/zzzzops.yml`](templates/github/zzzzops.yml) as `.github/workflows/zzzzops.yml` in your repository and configure the `NVIDIA_API_KEY` repository secret:
+
+```yaml
+name: zzzzops
+on:
+  issues: { types: [opened, reopened] }
+  pull_request_target: { types: [opened, synchronize, reopened, ready_for_review] }
+  issue_comment: { types: [created] }
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: zzzzops-${{ github.event.issue.number || github.event.pull_request.number }}
+  cancel-in-progress: false
+jobs:
+  zzzzops:
+    if: github.actor != 'zzzzops[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: imMamdouhaboammar/zzzzops/action@v0.3.0
+        with:
+          nvidia-api-key: ${{ secrets.NVIDIA_API_KEY }}
+```
+
+| Input | Required | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `nvidia-api-key` | Yes | — | NVIDIA NIM API key (if empty, posts a setup comment and exits `0`) |
+| `github-token` | No | `""` | Explicit GitHub token; when omitted, exchanges the job's OIDC JWT at `app-url` |
+| `app-url` | No | `https://zzzzops-app.fly.dev` | Gateway base URL for OIDC token exchange |
+| `max-workers` | No | `2` | Maximum concurrent factory workers |
+| `version` | No | *(action ref / latest)* | `zzzzops` release tag to download and SHA-256 verify |
+
+The composite action ([`action/action.yml`](action/action.yml)) verifies the `zzzzops` release tarball SHA-256 checksum, isolates worker execution under the unprivileged `zzzzops-sandbox` user, and keeps `NVIDIA_API_KEY` out of child processes behind a localhost-only proxy ([`action/agent/key-proxy.ts`](action/agent/key-proxy.ts)).
 
 ### Initialize a Repository & Run a Goal
 

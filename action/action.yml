@@ -1,0 +1,243 @@
+name: "zzzzops"
+description: "Autonomous Git-native Rust Software Factory for GitHub Issues and PRs"
+branding:
+  icon: "cpu"
+  color: "orange"
+
+inputs:
+  nvidia-api-key:
+    description: "NVIDIA NIM API key (if empty, posts a setup comment and exits 0)"
+    required: true
+  github-token:
+    description: "GitHub token (optional; exchanges Actions OIDC token with app-url when omitted)"
+    required: false
+    default: ""
+  app-url:
+    description: "zzzzops GitHub App gateway base URL for OIDC token exchange"
+    required: false
+    default: "https://zzzzops-app.fly.dev"
+  max-workers:
+    description: "Maximum concurrent factory workers"
+    required: false
+    default: "2"
+  version:
+    description: "zzzzops release tag to download (defaults to action ref or latest release)"
+    required: false
+    default: ""
+
+runs:
+  using: "composite"
+  steps:
+    - name: Setup Bun
+      uses: oven-sh/setup-bun@v2
+
+    - name: Download and verify zzzzops binary
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        ACTION_REF: ${{ github.action_ref }}
+      run: |
+        set -euo pipefail
+        case "${RUNNER_OS:-Linux}:${RUNNER_ARCH:-X64}" in
+          Linux:X64) TARGET="x86_64-unknown-linux-musl" ;;
+          macOS:ARM64) TARGET="aarch64-apple-darwin" ;;
+          macOS:X64) TARGET="x86_64-apple-darwin" ;;
+          *)
+            echo "::error::Unsupported runner platform ${RUNNER_OS:-}:${RUNNER_ARCH:-}"
+            exit 1
+            ;;
+        esac
+
+        TAG="${INPUT_VERSION}"
+        if [ -z "${TAG}" ] && [[ "${ACTION_REF}" =~ ^v[0-9]+ ]]; then
+          TAG="${ACTION_REF}"
+        fi
+        if [ -z "${TAG}" ]; then
+          EFFECTIVE_URL="$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/imMamdouhaboammar/zzzzops/releases/latest)"
+          TAG="${EFFECTIVE_URL##*/}"
+        fi
+        if [ -z "${TAG}" ] || [ "${TAG}" = "latest" ]; then
+          echo "::error::Unable to resolve zzzzops release tag"
+          exit 1
+        fi
+
+        ARCHIVE="zzzzops-${TAG}-${TARGET}.tar.gz"
+        BASE_URL="https://github.com/imMamdouhaboammar/zzzzops/releases/download/${TAG}"
+        DL_DIR="${RUNNER_TEMP}/zzzzops-dl"
+        BIN_DIR="${RUNNER_TEMP}/zzzzops-bin"
+        mkdir -p "${DL_DIR}" "${BIN_DIR}"
+
+        curl -fsSL "${BASE_URL}/${ARCHIVE}" -o "${DL_DIR}/${ARCHIVE}"
+        curl -fsSL "${BASE_URL}/${ARCHIVE}.sha256" -o "${DL_DIR}/${ARCHIVE}.sha256"
+
+        (
+          cd "${DL_DIR}"
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum -c "${ARCHIVE}.sha256"
+          else
+            shasum -a 256 -c "${ARCHIVE}.sha256"
+          fi
+        )
+
+        tar -xzf "${DL_DIR}/${ARCHIVE}" -C "${BIN_DIR}"
+        chmod +x "${BIN_DIR}/zzzzops"
+        echo "${BIN_DIR}" >> "${GITHUB_PATH}"
+
+    - name: Provision zzzzops-sandbox user and worktree root
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        if ! id -u zzzzops-sandbox >/dev/null 2>&1; then
+          sudo useradd -m zzzzops-sandbox
+        fi
+
+        if ! sudo -n -u zzzzops-sandbox true 2>/dev/null; then
+          echo "$(id -un) ALL=(zzzzops-sandbox) NOPASSWD: ALL" | sudo tee /etc/sudoers.d/zzzzops-sandbox >/dev/null
+          sudo chmod 0440 /etc/sudoers.d/zzzzops-sandbox
+        fi
+
+        BUN_BIN="$(command -v bun)"
+        if ! sudo -n -u zzzzops-sandbox env -i PATH="/usr/local/bin:/usr/bin:/bin" which bun >/dev/null 2>&1; then
+          sudo install -m 0755 "${BUN_BIN}" /usr/local/bin/bun
+        fi
+
+        mkdir -p .zzzops/worktrees
+        sudo chown -R "zzzzops-sandbox:$(id -gn)" .zzzops/worktrees
+        sudo chmod -R 2775 .zzzops/worktrees
+        if command -v setfacl >/dev/null 2>&1; then
+          sudo setfacl -R -m u:zzzzops-sandbox:rwX -m d:u:zzzzops-sandbox:rwX .zzzops/worktrees || true
+        fi
+
+        chmod -R a+rX "${ACTION_PATH}/agent" || true
+        if ! sudo -n -u zzzzops-sandbox test -r "${ACTION_PATH}/agent/nvp-agent.ts" 2>/dev/null; then
+          if command -v setfacl >/dev/null 2>&1; then
+            cur="${ACTION_PATH}"
+            while [ "${cur}" != "/" ]; do
+              sudo setfacl -m u:zzzzops-sandbox:x "${cur}" 2>/dev/null || true
+              cur="$(dirname "${cur}")"
+            done
+          fi
+        fi
+        if ! sudo -n -u zzzzops-sandbox test -x "${PWD}/.zzzops/worktrees" 2>/dev/null; then
+          if command -v setfacl >/dev/null 2>&1; then
+            cur="${PWD}"
+            while [ "${cur}" != "/" ]; do
+              sudo setfacl -m u:zzzzops-sandbox:x "${cur}" 2>/dev/null || true
+              cur="$(dirname "${cur}")"
+            done
+          fi
+        fi
+
+    - name: Resolve GitHub token
+      id: auth
+      shell: bash
+      env:
+        INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
+        INPUT_APP_URL: ${{ inputs.app-url }}
+      run: |
+        set -euo pipefail
+        if [ -n "${INPUT_GITHUB_TOKEN}" ]; then
+          echo "::add-mask::${INPUT_GITHUB_TOKEN}"
+          echo "token=${INPUT_GITHUB_TOKEN}" >> "${GITHUB_OUTPUT}"
+          exit 0
+        fi
+
+        if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+          echo "::error::Neither github-token nor GitHub Actions OIDC is available. Grant 'permissions: id-token: write' or pass github-token."
+          exit 1
+        fi
+
+        SEP="?"
+        if [[ "${ACTIONS_ID_TOKEN_REQUEST_URL}" == *"?"* ]]; then
+          SEP="&"
+        fi
+        OIDC_JSON="$(curl -fsSL -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" "${ACTIONS_ID_TOKEN_REQUEST_URL}${SEP}audience=zzzzops-app")"
+        OIDC_JWT="$(printf '%s' "${OIDC_JSON}" | bun -e 'const d = JSON.parse(await Bun.stdin.text()); if (!d.value) process.exit(1); process.stdout.write(d.value);')"
+
+        APP_BASE="${INPUT_APP_URL%/}"
+        TOKEN_JSON="$(curl -fsSL -X POST -H "Authorization: Bearer ${OIDC_JWT}" "${APP_BASE}/token")"
+        TOKEN="$(printf '%s' "${TOKEN_JSON}" | bun -e 'const d = JSON.parse(await Bun.stdin.text()); if (!d.token) process.exit(1); process.stdout.write(d.token);')"
+
+        echo "::add-mask::${TOKEN}"
+        echo "token=${TOKEN}" >> "${GITHUB_OUTPUT}"
+
+    - name: Start NVIDIA key proxy
+      id: proxy
+      shell: bash
+      env:
+        NVIDIA_API_KEY: ${{ inputs.nvidia-api-key }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        PORT_FILE="${RUNNER_TEMP}/zzzzops-proxy.port"
+        PID_FILE="${RUNNER_TEMP}/zzzzops-proxy.pid"
+        LOG_FILE="${RUNNER_TEMP}/zzzzops-proxy.log"
+        rm -f "${PORT_FILE}" "${PID_FILE}"
+
+        if [ -z "${NVIDIA_API_KEY}" ]; then
+          echo "key_present=0" >> "${GITHUB_OUTPUT}"
+          echo "base_url=" >> "${GITHUB_OUTPUT}"
+          exit 0
+        fi
+
+        ZZZOPS_PROXY_PORT_FILE="${PORT_FILE}" nohup bun run "${ACTION_PATH}/agent/key-proxy.ts" </dev/null >"${LOG_FILE}" 2>&1 &
+        PROXY_PID=$!
+        echo "${PROXY_PID}" > "${PID_FILE}"
+
+        for _ in $(seq 1 100); do
+          if [ -s "${PORT_FILE}" ]; then
+            break
+          fi
+          if ! kill -0 "${PROXY_PID}" 2>/dev/null; then
+            cat "${LOG_FILE}" >&2 || true
+            echo "::error::NVIDIA key proxy exited prematurely"
+            exit 1
+          fi
+          sleep 0.1
+        done
+
+        if [ ! -s "${PORT_FILE}" ]; then
+          kill "${PROXY_PID}" 2>/dev/null || true
+          cat "${LOG_FILE}" >&2 || true
+          echo "::error::Timed out waiting for NVIDIA key proxy port file"
+          exit 1
+        fi
+
+        PORT="$(tr -d '[:space:]' < "${PORT_FILE}")"
+        echo "key_present=1" >> "${GITHUB_OUTPUT}"
+        echo "base_url=http://127.0.0.1:${PORT}/v1" >> "${GITHUB_OUTPUT}"
+
+    - name: Run zzzzops ci-run
+      shell: bash
+      env:
+        ZZZOPS_SANDBOX_USER: zzzzops-sandbox
+        NVIDIA_BASE_URL: ${{ steps.proxy.outputs.base_url }}
+        ZZZOPS_NVIDIA_PARALLEL_SCRIPT: ${{ github.action_path }}/agent/nvp-agent.ts
+        ZZZOPS_KEY_PRESENT: ${{ steps.proxy.outputs.key_present }}
+        GH_TOKEN: ${{ steps.auth.outputs.token }}
+        INPUT_MAX_WORKERS: ${{ inputs.max-workers }}
+      run: |
+        set -euo pipefail
+        if ! git config user.name >/dev/null 2>&1; then
+          git config user.name "zzzzops[bot]"
+        fi
+        if ! git config user.email >/dev/null 2>&1; then
+          git config user.email "zzzzops[bot]@users.noreply.github.com"
+        fi
+        zzzzops ci-run --json --max-workers "${INPUT_MAX_WORKERS:-2}"
+
+    - name: Stop NVIDIA key proxy
+      if: always()
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [ -f "${RUNNER_TEMP}/zzzzops-proxy.pid" ]; then
+          PID="$(cat "${RUNNER_TEMP}/zzzzops-proxy.pid" || true)"
+          if [ -n "${PID}" ] && kill -0 "${PID}" 2>/dev/null; then
+            kill "${PID}" 2>/dev/null || true
+          fi
+          rm -f "${RUNNER_TEMP}/zzzzops-proxy.pid"
+        fi
+        rm -f "${RUNNER_TEMP}/zzzzops-proxy.port"
