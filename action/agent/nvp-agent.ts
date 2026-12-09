@@ -918,6 +918,52 @@ function normalizeFindings(
   return normalized;
 }
 
+function normalizeVerdicts(
+  rawVerdicts: unknown,
+  card: Record<string, unknown>,
+): Record<string, { verdict: "keep" | "note"; reason: string }> {
+  const out: Record<string, { verdict: "keep" | "note"; reason: string }> = {};
+
+  if (isPlainObject(rawVerdicts)) {
+    for (const [k, v] of Object.entries(rawVerdicts)) {
+      if (isPlainObject(v)) {
+        const verdict = v.verdict === "note" ? "note" : "keep";
+        const reason =
+          typeof v.reason === "string" && v.reason.trim()
+            ? v.reason.trim()
+            : "evaluated by filter";
+        out[k] = { verdict, reason };
+      } else if (typeof v === "string") {
+        const verdict = v.trim().toLowerCase() === "note" ? "note" : "keep";
+        out[k] = { verdict, reason: "evaluated by filter" };
+      }
+    }
+  }
+
+  const candidateIds = new Set<string>();
+  const scanArray = (arr: unknown) => {
+    if (!Array.isArray(arr)) return;
+    for (const item of arr) {
+      if (isPlainObject(item) && typeof item.id === "string" && item.id.trim()) {
+        candidateIds.add(item.id.trim());
+      }
+    }
+  };
+  scanArray(card.candidates);
+  if (isPlainObject(card.inputs)) {
+    for (const val of Object.values(card.inputs)) {
+      scanArray(val);
+    }
+  }
+
+  for (const cid of candidateIds) {
+    if (!out[cid]) {
+      out[cid] = { verdict: "keep", reason: "retained by default" };
+    }
+  }
+  return out;
+}
+
 /**
  * Normalizes the finish payload (or fallback result) to satisfy `card.output_schema`
  * and `card.corrections` across all workflow node types.
@@ -958,14 +1004,18 @@ export function normalizeOutput(
     node.startsWith("review") || node.startsWith("adversary") || "decision" in schema;
   if (isReviewNode) {
     const rawFindings = Array.isArray(raw.findings) ? raw.findings : [];
-    const decision =
+    const initialDecision =
       typeof raw.decision === "string" && raw.decision.trim()
         ? raw.decision
         : rawFindings.length > 0
           ? "changes_requested"
           : "approved";
-    output.decision = decision;
-    output.findings = normalizeFindings(rawFindings, card, decision);
+    const findings = normalizeFindings(rawFindings, card, initialDecision);
+    const hasOpen = findings.some(
+      (f) => isPlainObject(f) && (f.status === undefined || f.status === "open"),
+    );
+    output.decision = hasOpen ? "changes_requested" : "approved";
+    output.findings = findings;
   }
 
   if ("scaffold_needed" in schema || node === "review_design") {
@@ -974,7 +1024,7 @@ export function normalizeOutput(
   }
 
   if ("verdicts" in schema || node.startsWith("filter")) {
-    output.verdicts = isPlainObject(raw.verdicts) ? raw.verdicts : {};
+    output.verdicts = normalizeVerdicts(raw.verdicts, card);
   }
 
   if ("commands" in schema || node === "test_design") {
