@@ -11,8 +11,16 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use tempfile::TempDir;
 
-const DEFAULT_NVIDIA_PARALLEL_MODEL: &str = "moonshotai/kimi-k3.1-pro";
+pub const DEFAULT_NVIDIA_PARALLEL_MODEL: &str = "nvidia/nemotron-3.5-super-vl-120b-a12b";
+pub const ULTRA_NVIDIA_PARALLEL_MODEL: &str = "nvidia/nemotron-3-ultra-550b-a55b";
 const DEFAULT_NVIDIA_PARALLEL_MAX_TOKENS: u64 = 8192;
+
+pub fn select_nvidia_model_for_card(card: &Value) -> &'static str {
+    match card["capability"].as_str() {
+        Some("architectural" | "reasoning") => ULTRA_NVIDIA_PARALLEL_MODEL,
+        _ => DEFAULT_NVIDIA_PARALLEL_MODEL,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -299,6 +307,20 @@ pub fn execute_adapter(
     ));
     env_pairs.push(("ZZZOPS_WORKTREE".into(), worktree.to_string_lossy().into()));
 
+    let selected_model = adapter
+        .env
+        .get("NVIDIA_PARALLEL_MODEL")
+        .cloned()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            std::env::var("NVIDIA_PARALLEL_MODEL")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        })
+        .unwrap_or_else(|| select_nvidia_model_for_card(card).to_string());
+    env_pairs.retain(|(k, _)| k != "NVIDIA_PARALLEL_MODEL");
+    env_pairs.push(("NVIDIA_PARALLEL_MODEL".into(), selected_model));
+
     let opts = BoundedExecOpts {
         cwd: worktree.to_path_buf(),
         env: env_pairs,
@@ -524,7 +546,7 @@ fn execute_nvidia_parallel_adapter(
         .cloned()
         .or_else(|| std::env::var("NVIDIA_PARALLEL_MODEL").ok())
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| DEFAULT_NVIDIA_PARALLEL_MODEL.to_string());
+        .unwrap_or_else(|| select_nvidia_model_for_card(card).to_string());
     let fallback_model = adapter
         .env
         .get("NVIDIA_PARALLEL_FALLBACK_MODEL")
