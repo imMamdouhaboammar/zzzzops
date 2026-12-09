@@ -1,6 +1,6 @@
 [package]
 name = "zzzzops"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "Git-native autonomous Rust Software Factory with QualityLayer scanning, isolated worktrees, CAS worker leases, BM25 project memory, and a 15-tool stdio MCP server."
 license = "Apache-2.0"
